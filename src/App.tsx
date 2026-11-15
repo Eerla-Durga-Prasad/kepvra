@@ -25,7 +25,6 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 // Components
 import { Sidebar, NavTab } from './components/Sidebar';
 import { MobileNav } from './components/MobileNav';
-import { TopBar } from './components/TopBar';
 import { AddItemSheet } from './components/AddItemSheet';
 import { SyncModal } from './components/SyncModal';
 import { HouseholdModal } from './components/HouseholdModal';
@@ -90,7 +89,6 @@ export const App: React.FC = () => {
 
   // Navigation & View state
   const [currentTab, setCurrentTab] = useState<NavTab>(getTabFromLocation);
-  const [viewMode, setViewMode] = useState<'desktop' | 'mobile'>('desktop');
 
   // Modals
   const [isAddItemOpen, setIsAddItemOpen] = useState(false);
@@ -792,30 +790,25 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-cream-100 flex flex-col font-sans text-ink-900">
-      {/* Top Application Bar (Viewport mode switcher, offline simulation, sync pill) */}
-      <TopBar
-        viewMode={viewMode}
-        onToggleViewMode={setViewMode}
-        syncStatus={syncStatus}
-        onOpenSyncModal={() => setIsSyncModalOpen(true)}
-        onToggleOffline={() => syncEngine.setSimulatedOffline(!syncStatus.isSimulatedOffline)}
-      />
+      {/* Main Responsive Application Layout */}
+      <div className="flex-1 flex max-w-[1700px] w-full mx-auto min-h-screen">
+        {/* Left Desktop Sidebar (hidden on mobile, flex on md+) */}
+        <Sidebar
+          currentTab={currentTab}
+          onSelectTab={handleSelectTab}
+          members={members}
+          onInviteMember={() => setIsHouseholdModalOpen(true)}
+          onOpenSyncModal={() => setIsSyncModalOpen(true)}
+          isOnline={syncStatus.isOnline}
+          pendingCount={syncStatus.pendingCount}
+        />
 
-      {/* Main Content Layout */}
-      {viewMode === 'mobile' ? (
-        /* Dedicated Mobile 390px Viewport Frame */
-        <div className="flex-1 flex items-center justify-center p-0 sm:p-6 bg-cream-200/50">
-          <div className="mobile-view w-full sm:max-w-[390px] h-[100dvh] sm:h-[844px] bg-cream-50 sm:rounded-[36px] sm:border-[8px] sm:border-ink-900 sm:shadow-float overflow-hidden flex flex-col relative">
-            {/* Mobile Top Notch bar on simulated device */}
-            <div className="hidden sm:flex items-center justify-between px-6 pt-3 pb-1 text-[11px] font-medium text-ink-900 select-none shrink-0">
-              <span>9:41</span>
-              <div className="w-24 h-4 bg-ink-900 rounded-full" />
-              <span>5G</span>
-            </div>
-
-            {/* Mobile Screen Router */}
-            <div className="flex-1 overflow-y-auto relative">
-              {currentTab === 'groceries' ? (
+        {/* Main Content Area */}
+        <main className="flex-1 min-w-0 bg-cream-100 overflow-y-auto pb-24 md:pb-8">
+          {currentTab === 'groceries' && (
+            <>
+              {/* Mobile Grocery View (< 768px) */}
+              <div className="block md:hidden">
                 <MobileGroceryView
                   items={items}
                   onBack={() => handleSelectTab('home')}
@@ -830,154 +823,84 @@ export const App: React.FC = () => {
                   onOpenSyncModal={() => setIsSyncModalOpen(true)}
                   syncStatus={syncStatus}
                 />
-              ) : currentTab === 'home' ? (
-                <Home
-                  currentMember={currentMember || members[0] || { id: 'm_dp', name: 'Durga Prasad', initials: 'DP', role: 'Owner', user_id: 'durga_prasad', household_id: 'h1', created_at: '' }}
+              </div>
+
+              {/* Desktop / Tablet Groceries View (>= 768px) */}
+              <div className="hidden md:block">
+                <Groceries
                   items={items}
-                  meals={meals}
-                  onNavigate={handleSelectTab}
+                  onToggleCheck={handleToggleCheck}
+                  onUpdateQuantity={handleUpdateQuantity}
+                  onDeleteItem={handleDeleteItem}
+                  onRemoveAll={handleRemoveAllItems}
+                  onOpenAddItem={(cat) => {
+                    if (cat) setAddItemCategory(cat);
+                    setIsAddItemOpen(true);
+                  }}
                   onOpenSyncModal={() => setIsSyncModalOpen(true)}
                 />
-              ) : currentTab === 'meals' ? (
-                <div className="pb-24">
-                  <Meals
-                    meals={meals}
-                    recipes={recipes}
-                    onSaveMeal={handleSaveMeal}
-                    onDeleteMeal={handleDeleteMeal}
-                    onAddMeal={handleAddMeal}
-                    onBatchSaveMeals={handleBatchSaveMeals}
-                    isMobile={true}
-                  />
-                </div>
-              ) : currentTab === 'recipes' ? (
-                <div className="pb-24">
-                  <Recipes
-                    recipes={recipes}
-                    items={items}
-                    onAddIngredientToList={handleAddIngredientToList}
-                    onAddAllIngredientsToList={handleAddAllIngredientsToList}
-                  />
-                </div>
-              ) : currentTab === 'household' ? (
-                <div className="pb-24">
-                  <Household
-                    members={members}
-                    currentMember={currentMember || members[0]}
-                    onOpenInviteModal={() => setIsHouseholdModalOpen(true)}
-                    onUpdateMember={handleUpdateHouseholdMember}
-                  />
-                </div>
-              ) : (
-                <div className="pb-24">
-                  <Settings
-                    currentMember={currentMember || members[0]}
-                    members={members}
-                    onSelectMember={setCurrentMember}
-                    onRefreshAllData={refreshAllData}
-                    onSignOut={handleSignOut}
-                  />
-                </div>
-              )}
-            </div>
+              </div>
+            </>
+          )}
 
-            {/* Mobile bottom navigation (No desktop sidebar on mobile) */}
-            <MobileNav
-              currentTab={currentTab}
-              onSelectTab={handleSelectTab}
-              groceryBadgeCount={activeGroceryCount}
+          {currentTab === 'home' && (
+            <Home
+              currentMember={currentMember || members[0] || { id: 'm_dp', name: 'Durga Prasad', initials: 'DP', role: 'Owner', user_id: 'durga_prasad', household_id: 'h1', created_at: '' }}
+              items={items}
+              meals={meals}
+              onNavigate={handleSelectTab}
+              onOpenSyncModal={() => setIsSyncModalOpen(true)}
+              syncStatus={syncStatus}
             />
-          </div>
-        </div>
-      ) : (
-        /* Desktop Application Structure (Left Sidebar + Main Screen) */
-        <div className="flex-1 flex max-w-[1700px] w-full mx-auto">
-          {/* Left Desktop Sidebar */}
-          <Sidebar
-            currentTab={currentTab}
-            onSelectTab={handleSelectTab}
-            members={members}
-            onInviteMember={() => setIsHouseholdModalOpen(true)}
-            onOpenSyncModal={() => setIsSyncModalOpen(true)}
-            isOnline={syncStatus.isOnline}
-            pendingCount={syncStatus.pendingCount}
-          />
+          )}
 
-          {/* Desktop Main Content Area */}
-          <main className="flex-1 min-w-0 bg-cream-100 overflow-y-auto pb-20 md:pb-6">
-            {currentTab === 'groceries' && (
-              <Groceries
-                items={items}
-                onToggleCheck={handleToggleCheck}
-                onUpdateQuantity={handleUpdateQuantity}
-                onDeleteItem={handleDeleteItem}
-                onRemoveAll={handleRemoveAllItems}
-                onOpenAddItem={(cat) => {
-                  if (cat) setAddItemCategory(cat);
-                  setIsAddItemOpen(true);
-                }}
-                onOpenSyncModal={() => setIsSyncModalOpen(true)}
-              />
-            )}
+          {currentTab === 'meals' && (
+            <Meals
+              meals={meals}
+              recipes={recipes}
+              onSaveMeal={handleSaveMeal}
+              onDeleteMeal={handleDeleteMeal}
+              onAddMeal={handleAddMeal}
+              onBatchSaveMeals={handleBatchSaveMeals}
+            />
+          )}
 
-            {currentTab === 'home' && (
-              <Home
-                currentMember={currentMember || members[0] || { id: 'm_dp', name: 'Durga Prasad', initials: 'DP', role: 'Owner', user_id: 'durga_prasad', household_id: 'h1', created_at: '' }}
-                items={items}
-                meals={meals}
-                onNavigate={handleSelectTab}
-                onOpenSyncModal={() => setIsSyncModalOpen(true)}
-              />
-            )}
+          {currentTab === 'recipes' && (
+            <Recipes
+              recipes={recipes}
+              items={items}
+              onAddIngredientToList={handleAddIngredientToList}
+              onAddAllIngredientsToList={handleAddAllIngredientsToList}
+            />
+          )}
 
-            {currentTab === 'meals' && (
-              <Meals
-                meals={meals}
-                recipes={recipes}
-                onSaveMeal={handleSaveMeal}
-                onDeleteMeal={handleDeleteMeal}
-                onAddMeal={handleAddMeal}
-                onBatchSaveMeals={handleBatchSaveMeals}
-              />
-            )}
+          {currentTab === 'household' && (
+            <Household
+              members={members}
+              currentMember={currentMember || members[0]}
+              onOpenInviteModal={() => setIsHouseholdModalOpen(true)}
+              onUpdateMember={handleUpdateHouseholdMember}
+            />
+          )}
 
-            {currentTab === 'recipes' && (
-              <Recipes
-                recipes={recipes}
-                items={items}
-                onAddIngredientToList={handleAddIngredientToList}
-                onAddAllIngredientsToList={handleAddAllIngredientsToList}
-              />
-            )}
+          {currentTab === 'settings' && (
+            <Settings
+              currentMember={currentMember || members[0]}
+              members={members}
+              onSelectMember={setCurrentMember}
+              onRefreshAllData={refreshAllData}
+              onSignOut={handleSignOut}
+            />
+          )}
+        </main>
 
-            {currentTab === 'household' && (
-              <Household
-                members={members}
-                currentMember={currentMember || members[0]}
-                onOpenInviteModal={() => setIsHouseholdModalOpen(true)}
-                onUpdateMember={handleUpdateHouseholdMember}
-              />
-            )}
-
-            {currentTab === 'settings' && (
-              <Settings
-                currentMember={currentMember || members[0]}
-                members={members}
-                onSelectMember={setCurrentMember}
-                onRefreshAllData={refreshAllData}
-                onSignOut={handleSignOut}
-              />
-            )}
-          </main>
-
-          {/* Mobile bottom nav on small viewports when in desktop layout mode */}
-          <MobileNav
-            currentTab={currentTab}
-            onSelectTab={handleSelectTab}
-            groceryBadgeCount={activeGroceryCount}
-          />
-        </div>
-      )}
+        {/* Mobile bottom navigation (visible on mobile <md, hidden on md+) */}
+        <MobileNav
+          currentTab={currentTab}
+          onSelectTab={handleSelectTab}
+          groceryBadgeCount={activeGroceryCount}
+        />
+      </div>
 
       {/* Add Item Bottom-Sheet / Modal */}
       <AddItemSheet

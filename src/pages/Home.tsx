@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
-import { ShoppingBag, CalendarDays, BookOpen, ArrowRight, CheckCircle2, Clock } from 'lucide-react';
+import { ShoppingBag, CalendarDays, BookOpen, ArrowRight, CheckCircle2, Clock, RefreshCw, AlertCircle, WifiOff } from 'lucide-react';
 import { HouseholdMember, Item, Meal, MealType, DayOfWeek } from '../sync/types';
 import { NavTab } from '../components/Sidebar';
+import { SyncEngineStatus } from '../sync/syncEngine';
+import { cn } from '../lib/utils';
 
 interface HomeProps {
   currentMember: HouseholdMember;
@@ -9,6 +11,7 @@ interface HomeProps {
   meals: Meal[];
   onNavigate: (tab: NavTab) => void;
   onOpenSyncModal: () => void;
+  syncStatus?: SyncEngineStatus;
 }
 
 function getGreeting(): string {
@@ -24,6 +27,7 @@ export const Home: React.FC<HomeProps> = ({
   meals,
   onNavigate,
   onOpenSyncModal,
+  syncStatus,
 }) => {
   const activeItems = items.filter((i) => !i.deleted_at);
   const remainingCount = activeItems.filter((i) => !i.checked).length;
@@ -95,26 +99,69 @@ export const Home: React.FC<HomeProps> = ({
           </svg>
         </div>
 
-        {/* Small user avatar */}
-        <button
-          type="button"
-          onClick={() => onNavigate('household')}
-          className="relative group cursor-pointer"
-          title="Household Profile"
-        >
-          {currentMember.avatar_url ? (
-            <img
-              src={currentMember.avatar_url}
-              alt={currentMember.name}
-              className="w-9 h-9 rounded-full object-cover border-2 border-borderWarm group-hover:border-terracotta-400 transition-colors"
+        {/* Right side: Compact Synced Indicator + User Avatar */}
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Synced Status Badge */}
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            className="group flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-700 shadow-subtle cursor-pointer select-none"
+            title="Sync status & outbox"
+          >
+            <span
+              className={cn(
+                'w-1.5 h-1.5 rounded-full shrink-0',
+                !syncStatus?.isOnline
+                  ? 'bg-ink-400'
+                  : syncStatus?.lastError
+                  ? 'bg-amber-500'
+                  : syncStatus?.isSyncing
+                  ? 'bg-terracotta-500 animate-pulse'
+                  : (syncStatus?.pendingCount ?? 0) > 0
+                  ? 'bg-terracotta-500 animate-pulse'
+                  : 'bg-botanical-600'
+              )}
             />
-          ) : (
-            <div className="w-9 h-9 rounded-full bg-cream-200 border border-borderWarm flex items-center justify-center text-xs font-serif font-medium text-ink-800">
-              {currentMember.initials}
-            </div>
-          )}
-          <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-botanical-500 border-2 border-white" />
-        </button>
+            <span className="text-[11px] font-medium text-ink-700">
+              {!syncStatus?.isOnline
+                ? 'Offline'
+                : syncStatus?.lastError
+                ? 'Sync issue'
+                : syncStatus?.isSyncing
+                ? 'Syncing'
+                : (syncStatus?.pendingCount ?? 0) > 0
+                ? `${syncStatus.pendingCount} pending`
+                : 'Synced'}
+            </span>
+            <RefreshCw
+              className={cn(
+                'w-2.5 h-2.5 text-ink-400 group-hover:rotate-180 transition-transform duration-300 shrink-0',
+                syncStatus?.isSyncing && 'animate-spin'
+              )}
+            />
+          </button>
+
+          {/* Small user avatar */}
+          <button
+            type="button"
+            onClick={() => onNavigate('household')}
+            className="relative group cursor-pointer shrink-0"
+            title="Household Profile"
+          >
+            {currentMember.avatar_url ? (
+              <img
+                src={currentMember.avatar_url}
+                alt={currentMember.name}
+                className="w-9 h-9 rounded-full object-cover border-2 border-borderWarm group-hover:border-terracotta-400 transition-colors"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-cream-200 border border-borderWarm flex items-center justify-center text-xs font-serif font-medium text-ink-800">
+                {currentMember.initials}
+              </div>
+            )}
+            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-botanical-500 border-2 border-white" />
+          </button>
+        </div>
       </div>
 
       {/* Greeting section */}
@@ -202,10 +249,45 @@ export const Home: React.FC<HomeProps> = ({
           <button
             type="button"
             onClick={onOpenSyncModal}
-            className="text-xs text-botanical-700 font-medium flex items-center gap-1.5 hover:underline cursor-pointer shrink-0"
+            className={cn(
+              'text-xs font-medium flex items-center gap-1.5 hover:underline cursor-pointer shrink-0',
+              !syncStatus?.isOnline
+                ? 'text-ink-600'
+                : syncStatus?.lastError
+                ? 'text-amber-700'
+                : (syncStatus?.pendingCount ?? 0) > 0
+                ? 'text-terracotta-600'
+                : syncStatus?.isSyncing
+                ? 'text-terracotta-600'
+                : 'text-botanical-700'
+            )}
           >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Synced with household</span>
+            {syncStatus?.isSyncing ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <span>Syncing changes...</span>
+              </>
+            ) : syncStatus?.lastError ? (
+              <>
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                <span>Sync issue (tap to view)</span>
+              </>
+            ) : (syncStatus?.pendingCount ?? 0) > 0 ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-terracotta-500 animate-pulse" />
+                <span>{syncStatus?.pendingCount} pending changes</span>
+              </>
+            ) : !syncStatus?.isOnline ? (
+              <>
+                <WifiOff className="w-3.5 h-3.5 text-ink-500" />
+                <span>Offline (saved locally)</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-botanical-600" />
+                <span>Synced with household</span>
+              </>
+            )}
           </button>
         </div>
 

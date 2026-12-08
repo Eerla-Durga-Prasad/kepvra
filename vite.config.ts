@@ -7,24 +7,20 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+      includeAssets: ['kepvra-icon.svg'],
       manifest: {
-        name: 'Kept — Good food. Shared lives.',
-        short_name: 'Kept',
+        name: 'KEPVRA — Simplify Home. Organize Life.',
+        short_name: 'KEPVRA',
         description: 'Offline-first household grocery and meal planner',
         theme_color: '#FAF7F2',
         background_color: '#FAF7F2',
         display: 'standalone',
         icons: [
           {
-            src: 'pwa-192x192.png',
-            sizes: '192x192',
-            type: 'image/png'
-          },
-          {
-            src: 'pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png'
+            src: 'kepvra-icon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any maskable'
           }
         ]
       },

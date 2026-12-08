@@ -103,7 +103,7 @@ export const Household: React.FC<HouseholdProps> = ({
               Household
             </h1>
             <p className="font-serif italic text-sm sm:text-base text-ink-600 mt-1.5 font-normal break-words">
-              Good food brings people closer.
+              Simplify Home. Organize Life.
             </p>
           </div>
 
@@ -124,7 +124,7 @@ export const Household: React.FC<HouseholdProps> = ({
           </h1>
           <div className="flex items-center justify-between gap-3 mt-1.5">
             <p className="font-serif italic text-sm text-ink-600 leading-snug">
-              Good food brings<br />people closer.
+              Simplify Home.<br />Organize Life.
             </p>
             <button
               type="button"

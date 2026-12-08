@@ -590,7 +590,7 @@ export const SyncModal: React.FC<SyncModalProps> = ({
                       Field-Level Merge Log ({conflictLogs.length})
                     </h4>
                     <p className="text-xs text-ink-500">
-                      Kept does NOT use whole-row last-write-wins. Each field is resolved independently with deterministic tiebreakers.
+                      KEPVRA does NOT use whole-row last-write-wins. Each field is resolved independently with deterministic tiebreakers.
                     </p>
                   </div>
 

@@ -4,6 +4,7 @@ import { HouseholdMember, Item, Meal, MealType, DayOfWeek } from '../sync/types'
 import { NavTab } from '../components/Sidebar';
 import { SyncEngineStatus } from '../sync/syncEngine';
 import { cn } from '../lib/utils';
+import { KepvraLogo } from '../components/KepvraLogo';
 
 interface HomeProps {
   currentMember: HouseholdMember;
@@ -85,19 +86,9 @@ export const Home: React.FC<HomeProps> = ({
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-8 animate-fadeIn overflow-x-hidden">
       {/* Mobile & Desktop Brand & Profile Header */}
-      <div className="flex items-center justify-between pb-6 mb-6 border-b border-borderWarm">
-        <div className="flex items-center gap-2">
-          <span className="font-serif text-3xl font-semibold tracking-tight text-ink-900">
-            Kept
-          </span>
-          <svg
-            className="w-4 h-4 text-terracotta-500 transform -rotate-12 translate-y-[-3px]"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <path d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z" />
-          </svg>
-        </div>
+      <div className="flex items-center justify-between gap-2 pb-5 sm:pb-6 mb-6 border-b border-borderWarm">
+        <KepvraLogo variant="compact" className="md:hidden" />
+        <KepvraLogo variant="full" className="hidden md:flex max-w-[136px]" />
 
         {/* Right side: Compact Synced Indicator + User Avatar */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -170,7 +161,7 @@ export const Home: React.FC<HomeProps> = ({
           {getGreeting()}, {currentMember.name}
         </h1>
         <p className="font-serif italic text-base sm:text-lg text-ink-600 mt-2 font-normal">
-          Good food brings people closer.
+          Simplify Home. Organize Life.
         </p>
       </div>
 

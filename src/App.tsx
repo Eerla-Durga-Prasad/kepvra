@@ -29,6 +29,8 @@ import { AddItemSheet } from './components/AddItemSheet';
 import { SyncModal } from './components/SyncModal';
 import { HouseholdModal } from './components/HouseholdModal';
 import { JoinHouseholdView } from './components/JoinHouseholdView';
+import { MobileSplashScreen } from './components/MobileSplashScreen';
+import { KepvraLogo } from './components/KepvraLogo';
 
 // Pages
 import { Groceries } from './pages/Groceries';
@@ -106,6 +108,27 @@ export const App: React.FC = () => {
   // Auth state
   const [authUser, setAuthUser] = useState<KeptAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isDataReady, setIsDataReady] = useState(false);
+  const [splashMinElapsed, setSplashMinElapsed] = useState(false);
+  const [splashDismissed, setSplashDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    // Skip splash dwell for deep-linked verification / recovery / invite flows or desktop
+    const path = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    const search = window.location.search.toLowerCase();
+    const isDeepLink =
+      path.startsWith('/auth/') ||
+      path.startsWith('/reset-password') ||
+      path.startsWith('/join') ||
+      hash.includes('type=recovery') ||
+      hash.includes('type=signup') ||
+      search.includes('type=recovery') ||
+      search.includes('code=') ||
+      search.includes('token=') ||
+      search.includes('invite=');
+    return isDeepLink || window.innerWidth >= 768;
+  });
+  const [splashExiting, setSplashExiting] = useState(false);
   const [authView, setAuthView] = useState<'signin' | 'signup' | 'reset-password'>(() => {
     if (typeof window !== 'undefined') {
       return resolveAuthViewFromPath(window.location.pathname);
@@ -360,15 +383,19 @@ export const App: React.FC = () => {
     let unsubscribeSync: (() => void) | undefined;
 
     const setup = async () => {
-      await initializeDatabaseSeed();
-      await refreshAllData();
-      realtimeCoordinator.init();
+      try {
+        await initializeDatabaseSeed();
+        await refreshAllData();
+        realtimeCoordinator.init();
 
-      unsubscribeSync = syncEngine.subscribe((status) => {
-        setSyncStatus(status);
-        // Refresh local items state when sync finishes
-        db.items.toArray().then(setItems);
-      });
+        unsubscribeSync = syncEngine.subscribe((status) => {
+          setSyncStatus(status);
+          // Refresh local items state when sync finishes
+          db.items.toArray().then(setItems);
+        });
+      } finally {
+        setIsDataReady(true);
+      }
     };
 
     setup();
@@ -377,6 +404,26 @@ export const App: React.FC = () => {
       if (unsubscribeSync) unsubscribeSync();
     };
   }, [refreshAllData]);
+
+  // Brief settle & smooth fade-out for the mobile KEPVRA splash screen
+  useEffect(() => {
+    if (splashDismissed) return;
+    const timer = window.setTimeout(() => {
+      setSplashMinElapsed(true);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [splashDismissed]);
+
+  useEffect(() => {
+    if (splashDismissed) return;
+    if (authReady && isDataReady && splashMinElapsed) {
+      setSplashExiting(true);
+      const fadeTimer = window.setTimeout(() => {
+        setSplashDismissed(true);
+      }, 360);
+      return () => window.clearTimeout(fadeTimer);
+    }
+  }, [authReady, isDataReady, splashMinElapsed, splashDismissed]);
 
   // Item Mutations (Offline-First via syncEngine)
   const handleToggleCheck = async (itemId: string, currentChecked: boolean) => {
@@ -704,12 +751,18 @@ export const App: React.FC = () => {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-cream-100 flex items-center justify-center px-4">
-        <div className="rounded-3xl border border-borderWarm bg-white p-8 text-center shadow-card">
-          <div className="mx-auto mb-4 h-12 w-12 animate-pulse rounded-full bg-terracotta-100" />
-          <p className="font-serif text-2xl text-ink-900">Preparing your household space…</p>
+      <>
+        {!splashDismissed && <MobileSplashScreen isExiting={splashExiting} />}
+        <div className="min-h-screen bg-cream-100 flex items-center justify-center px-4">
+          <div className="rounded-3xl border border-borderWarm bg-white p-8 text-center shadow-card max-w-sm w-full space-y-4">
+            <KepvraLogo variant="splash" showTagline={true} className="mx-auto max-w-[225px]" />
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="w-4 h-4 rounded-full border-2 border-borderWarm border-t-terracotta-500 animate-spin" />
+              <p className="font-serif text-lg text-ink-900">Preparing your household space…</p>
+            </div>
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
@@ -762,7 +815,12 @@ export const App: React.FC = () => {
   }
 
   if (!authUser) {
-    return <AuthFlow key={authView} onAuthenticated={handleAuthenticated} initialView={authView} />;
+    return (
+      <>
+        {!splashDismissed && <MobileSplashScreen isExiting={splashExiting} />}
+        <AuthFlow key={authView} onAuthenticated={handleAuthenticated} initialView={authView} />
+      </>
+    );
   }
 
   if (inviteToken !== null) {
@@ -790,6 +848,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-cream-100 flex flex-col font-sans text-ink-900">
+      {!splashDismissed && <MobileSplashScreen isExiting={splashExiting} />}
       {/* Main Responsive Application Layout */}
       <div className="flex-1 flex max-w-[1700px] w-full mx-auto min-h-screen">
         {/* Left Desktop Sidebar (hidden on mobile, flex on md+) */}

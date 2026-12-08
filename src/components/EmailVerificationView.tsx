@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, AlertCircle, RefreshCw, ArrowRight, Mail } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { KeptAuthUser, resendConfirmationEmail } from '../lib/auth';
+import { KepvraLogo } from './KepvraLogo';
 
 export interface EmailVerificationViewProps {
   onVerificationComplete: (user: KeptAuthUser) => void;
@@ -202,19 +203,10 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
           </svg>
         </div>
 
-        {/* Kept Brand Logo */}
-        <div className="mb-6">
-          <div className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-            <span className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#282019]">
-              Kept
-            </span>
-            <svg
-              className="w-5 h-5 text-[#C94F13] transform -rotate-12 translate-y-[-4px]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z" />
-            </svg>
+        {/* KEPVRA Brand Logo */}
+        <div className="mb-5">
+          <div className="mx-auto max-w-[205px]">
+            <KepvraLogo variant="full" />
           </div>
         </div>
 
@@ -250,7 +242,7 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
                 Email Verified Successfully!
               </h1>
               <p className="text-xs sm:text-sm text-[#82776C] leading-relaxed max-w-[320px] mx-auto">
-                Your Kept account is ready. Welcome to Kept!
+                Your KEPVRA account is ready. Welcome to KEPVRA!
               </p>
             </div>
 
@@ -287,7 +279,7 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
                 Email Verified Successfully!
               </h1>
               <p className="text-xs sm:text-sm text-[#82776C] leading-relaxed max-w-[320px] mx-auto">
-                Your Kept account is confirmed and ready. Please sign in with your password to access your household kitchen.
+                Your KEPVRA account is confirmed and ready. Please sign in with your password to access your household kitchen.
               </p>
             </div>
 
@@ -297,7 +289,7 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
                 onClick={onNavigateToSignIn}
                 className="w-full py-3.5 px-5 bg-gradient-to-r from-[#C94F13] to-[#B3430E] hover:from-[#B3430E] hover:to-[#96350A] text-white font-medium text-sm sm:text-base rounded-2xl shadow-[0_2px_8px_rgba(201,79,19,0.22)] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>Sign In to Kept</span>
+                <span>Sign In to KEPVRA</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

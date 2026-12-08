@@ -8,7 +8,6 @@ import {
   Lock,
   Mail,
   RefreshCw,
-  ShieldCheck,
   User,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -21,6 +20,7 @@ import {
   signUpWithEmailPassword,
   updateUserPassword,
 } from '../lib/auth';
+import { KepvraLogo } from './KepvraLogo';
 
 export interface AuthFlowProps {
   onAuthenticated: (user: KeptAuthUser) => void;
@@ -220,24 +220,22 @@ export const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthenticated, initialView
   // Fallback view if Supabase client is not configured
   if (!isSupabaseConfigured || !supabase) {
     return (
-      <div className="min-h-screen bg-[#FFF8EF] flex items-center justify-center p-4 selection:bg-[#C94F13]/20">
-        <div className="w-full max-w-[420px] bg-white rounded-3xl border border-[#EBD9C8] p-7 sm:p-9 shadow-[0_4px_24px_-2px_rgba(201,79,19,0.06),0_1px_3px_rgba(40,32,25,0.04)] text-center relative overflow-hidden">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F5E2D2] text-[#C94F13] shadow-subtle">
-            <ShieldCheck className="h-7 w-7" />
+      <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center p-4 selection:bg-[#C85A32]/20">
+        <div className="w-full max-w-[420px] bg-white rounded-3xl border border-[#E8E2D8] p-7 sm:p-9 shadow-[0_4px_24px_-2px_rgba(33,31,27,0.05),0_1px_3px_rgba(33,31,27,0.04)] text-center relative overflow-hidden">
+          <div className="mx-auto mb-3 max-w-[200px]">
+            <KepvraLogo variant="full" />
           </div>
-
-          <span className="font-serif text-3xl font-semibold tracking-tight text-[#282019]">Kept</span>
-          <p className="mt-2 font-serif text-xl text-[#282019]">Connect your cloud workspace</p>
-          <p className="mt-2 text-xs sm:text-sm text-[#82776C] leading-relaxed">
-            To enable authentication, configure these environment variables in <code className="bg-[#FFF8EF] px-1.5 py-0.5 rounded text-[#C94F13] font-mono text-xs">.env.local</code> or your Vercel Project Settings:
+          <p className="mt-2 font-serif text-xl text-[#1C1917]">Connect your cloud workspace</p>
+          <p className="mt-2 text-xs sm:text-sm text-[#78716C] leading-relaxed">
+            To enable authentication, configure these environment variables in <code className="bg-[#FAF7F2] px-1.5 py-0.5 rounded text-[#C85A32] font-mono text-xs">.env.local</code> or your Vercel Project Settings:
           </p>
 
-          <div className="my-5 rounded-2xl border border-[#EBD9C8] bg-[#FFFAF4] p-3 text-left font-mono text-[11px] text-[#282019]/80 space-y-1">
+          <div className="my-5 rounded-2xl border border-[#E8E2D8] bg-[#FDFBF7] p-3 text-left font-mono text-[11px] text-[#1C1917]/80 space-y-1">
             <p>VITE_SUPABASE_URL=https://...supabase.co</p>
             <p>VITE_SUPABASE_ANON_KEY=sb_publishable_...</p>
           </div>
 
-          <p className="text-[11px] text-[#82776C]">
+          <p className="text-[11px] text-[#78716C]">
             Obtain these from your Supabase Dashboard → Project Settings → API.
           </p>
         </div>
@@ -246,52 +244,29 @@ export const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthenticated, initialView
   }
 
   return (
-    <div className="min-h-screen bg-[#FFF8EF] flex items-center justify-center p-3 sm:p-6 md:p-8 selection:bg-[#C94F13]/20 font-sans">
-      {/* Background Ambience / Subtle Botanical Sprigs */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute -top-12 -right-12 w-72 h-72 rounded-full bg-[#F5E2D2]/40 blur-3xl" />
-        <div className="absolute -bottom-16 -left-16 w-80 h-80 rounded-full bg-[#F5E2D2]/30 blur-3xl" />
-      </div>
-
-      <div className="w-full max-w-[420px] bg-white rounded-3xl border border-[#EBD9C8] shadow-[0_6px_32px_-4px_rgba(201,79,19,0.08),0_1px_3px_rgba(40,32,25,0.04)] p-5 sm:p-8 relative overflow-hidden z-10 transition-all duration-300">
-        {/* Subtle Decorative Botanical Accent on Top-Right */}
-        <div className="absolute -top-3 -right-3 w-20 h-20 pointer-events-none opacity-25 text-[#C94F13]">
-          <svg viewBox="0 0 100 100" fill="currentColor">
-            <path d="M100,0 C70,12 45,45 35,75 C55,65 85,45 100,0 Z" />
-          </svg>
-        </div>
-
+    <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center p-3 sm:p-6 md:p-8 selection:bg-[#C85A32]/20 font-sans relative overflow-hidden">
+      <div className="w-full max-w-[420px] bg-white rounded-3xl border border-[#E8E2D8] shadow-[0_6px_32px_-4px_rgba(33,31,27,0.06),0_1px_3px_rgba(33,31,27,0.04)] p-5 sm:p-8 relative overflow-hidden z-10 transition-all duration-300">
         {/* ------------------------------------------------------------- */}
-        {/* BRAND HEADER (SHARED)                                         */}
+        {/* BRAND HEADER (SHARED FULL LOGO)                               */}
         {/* ------------------------------------------------------------- */}
         <div className="text-center mb-6">
-          <div className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-            <span className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#282019]">
-              Kept
-            </span>
-            {/* Signature Organic Leaf Detail */}
-            <svg
-              className="w-5 h-5 text-[#C94F13] transform -rotate-12 translate-y-[-4px]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z" />
-            </svg>
+          <div className="mx-auto mb-2 max-w-[215px]">
+            <KepvraLogo variant="full" />
           </div>
 
-          <h1 className="mt-2 font-serif text-2xl sm:text-3xl font-normal text-[#282019] tracking-tight">
+          <h1 className="mt-2 font-serif text-2xl sm:text-3xl font-normal text-[#1C1917] tracking-tight">
             {view === 'signin' && 'Welcome back'}
-            {view === 'signup' && 'Good food. Shared lives.'}
+            {view === 'signup' && 'Simplify Home. Organize Life.'}
             {view === 'confirmation-pending' && 'Check your email'}
             {view === 'forgot-password' && 'Reset password'}
             {view === 'reset-password' && 'Create new password'}
           </h1>
-          <p className="mt-1.5 text-xs sm:text-sm text-[#82776C] leading-relaxed max-w-[310px] mx-auto">
+          <p className="mt-1.5 text-xs sm:text-sm text-[#78716C] leading-relaxed max-w-[310px] mx-auto">
             {view === 'signin' && 'Sign in to access your household grocery list & meal plans.'}
             {view === 'signup' && 'Plan meals, save recipes, shop smarter and cook together.'}
             {view === 'confirmation-pending' && 'We sent a verification link to activate your account.'}
             {view === 'forgot-password' && "Enter your email address and we'll send you recovery instructions."}
-            {view === 'reset-password' && 'Choose a strong password to secure your Kept account.'}
+            {view === 'reset-password' && 'Choose a strong password to secure your KEPVRA account.'}
           </p>
         </div>
 
@@ -450,7 +425,7 @@ export const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthenticated, initialView
             </button>
 
             <div className="pt-2 text-center text-xs text-[#82776C]">
-              New to Kept?{' '}
+              New to KEPVRA?{' '}
               <button
                 type="button"
                 onClick={() => switchView('signup')}
@@ -591,7 +566,7 @@ export const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthenticated, initialView
             </div>
 
             <p className="text-xs sm:text-sm text-[#82776C] leading-relaxed mb-4">
-              We sent a verification link to <strong className="text-[#282019]">{email || 'your email'}</strong>. Click the link in the email to activate your Kept account and start planning meals.
+              We sent a verification link to <strong className="text-[#282019]">{email || 'your email'}</strong>. Click the link in the email to activate your KEPVRA account and start planning meals.
             </p>
 
             <div className="rounded-2xl border border-[#EBD9C8] bg-[#FFFAF4] p-3 text-xs text-[#82776C] text-left mb-5">
@@ -599,7 +574,7 @@ export const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthenticated, initialView
               <ul className="list-disc list-inside space-y-1">
                 <li>Open your email inbox</li>
                 <li>Click <strong>Confirm your mail</strong></li>
-                <li>You'll automatically be redirected into Kept</li>
+                <li>You'll automatically be redirected into KEPVRA</li>
               </ul>
             </div>
 

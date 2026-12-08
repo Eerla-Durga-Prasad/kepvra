@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { HouseholdMember } from '../sync/types';
+import { KepvraLogo } from './KepvraLogo';
 
 export type NavTab = 'home' | 'groceries' | 'meals' | 'recipes' | 'household' | 'settings';
 
@@ -43,29 +44,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside className="w-64 border-r border-borderWarm bg-cream-50/70 h-screen flex flex-col justify-between p-6 select-none shrink-0 sticky top-0 hidden md:flex">
+    <aside className="w-64 border-r border-borderWarm bg-cream-50 h-screen flex flex-col justify-between p-6 select-none shrink-0 sticky top-0 hidden md:flex">
       {/* Brand Header */}
       <div>
-        <div className="flex items-center justify-between pb-8">
-          <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => onSelectTab('home')}>
-            <span className="font-serif text-3xl font-semibold tracking-tight text-ink-900">
-              Kept
-            </span>
-            {/* Elegant organic leaf detail */}
-            <svg
-              className="w-4 h-4 text-terracotta-500 transform -rotate-12 translate-y-[-4px]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z" />
-            </svg>
+        <div className="flex items-center justify-between gap-2 pb-7">
+          <div className="cursor-pointer shrink-0" onClick={() => onSelectTab('home')}>
+            <KepvraLogo variant="full" className="w-[122px]" />
           </div>
 
           {/* Quick Sync Pill */}
           <button
             type="button"
             onClick={onOpenSyncModal}
-            className="group flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-500"
+            className="group flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-500 shrink-0"
             title="Sync status & outbox"
           >
             <span

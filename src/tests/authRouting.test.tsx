@@ -37,7 +37,7 @@ describe('Authentication Routing & Login Gate', () => {
     const html = renderToStaticMarkup(
       <AuthFlow onAuthenticated={vi.fn()} initialView="signup" />
     );
-    expect(html).toContain('Good food. Shared lives.');
+    expect(html).toContain('Simplify Home. Organize Life.');
     expect(html).toContain('Create Account');
     expect(html).toContain('Your full name');
   });

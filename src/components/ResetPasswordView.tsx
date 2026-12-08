@@ -17,6 +17,7 @@ import {
   signOutCurrentUser,
   sendPasswordResetEmail,
 } from '../lib/auth';
+import { KepvraLogo } from './KepvraLogo';
 
 export interface ResetPasswordViewProps {
   isRecoverySessionValid?: boolean;
@@ -220,18 +221,9 @@ export const ResetPasswordView: React.FC<ResetPasswordViewProps> = ({
         </div>
 
         {/* Brand Header */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-            <span className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[#282019]">
-              Kept
-            </span>
-            <svg
-              className="w-5 h-5 text-[#C94F13] transform -rotate-12 translate-y-[-4px]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z" />
-            </svg>
+        <div className="text-center mb-5">
+          <div className="mx-auto max-w-[205px]">
+            <KepvraLogo variant="full" />
           </div>
         </div>
 

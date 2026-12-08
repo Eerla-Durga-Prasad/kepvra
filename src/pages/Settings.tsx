@@ -244,7 +244,7 @@ export const Settings: React.FC<SettingsProps> = ({
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-ink-600 font-normal break-words">
-              Sign out from your secure Kept account without clearing your local household data or pantry history.
+              Sign out from your secure KEPVRA account without clearing your local household data or pantry history.
             </p>
             <button
               type="button"
@@ -266,11 +266,11 @@ export const Settings: React.FC<SettingsProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <Info className="w-5 h-5 text-terracotta-500 shrink-0" />
             <h2 className="font-serif text-lg sm:text-xl font-medium text-ink-900 break-words min-w-0">
-              About Kept
+              About KEPVRA
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-ink-600 font-normal break-words">
-            Kept is a household pantry and meal planning app designed for effortless coordination and offline-first peace of mind.
+            KEPVRA is a household pantry and meal planning app designed for effortless coordination and offline-first peace of mind.
           </p>
           <div className="pt-2 border-t border-borderWarm/60 flex items-center justify-between text-xs text-ink-500">
             <span>Version</span>

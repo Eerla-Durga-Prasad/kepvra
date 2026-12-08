@@ -245,7 +245,7 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
                 onClick={onCancel}
                 className="w-full py-3 bg-cream-200 hover:bg-cream-300 text-ink-900 rounded-xl text-sm font-medium transition-colors cursor-pointer"
               >
-                Return to Kept
+                Return to KEPVRA
               </button>
             )}
           </div>

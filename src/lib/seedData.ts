@@ -1,5 +1,6 @@
 import { Item, Household, HouseholdMember, GroceryList, Recipe, Meal } from '../sync/types';
 import { db } from '../db/database';
+import { isSupabaseConfigured } from './supabase';
 
 export const HOUSEHOLD_ID = 'h_default_household_01';
 export const LIST_ID = 'l_main_kitchen_list_01';
@@ -642,7 +643,36 @@ export const SEED_MEALS: Meal[] = [
   },
 ];
 
+export const DEMO_MEMBER_IDS = ['m_durga', 'm_amma', 'm_nanna', 'm_sister'];
+export const DEMO_USER_IDS = ['durga_prasad', 'amma', 'nanna', 'sister'];
+
+export async function purgeDemoSeedData(): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.households, db.household_members, db.lists, db.items, db.meals, db.household_invitations],
+    async () => {
+      await db.households.where('id').equals(HOUSEHOLD_ID).delete();
+      await db.household_members.where('household_id').equals(HOUSEHOLD_ID).delete();
+      await db.household_members.where('id').anyOf(DEMO_MEMBER_IDS).delete();
+      await db.lists.where('household_id').equals(HOUSEHOLD_ID).delete();
+      await db.items.where('household_id').equals(HOUSEHOLD_ID).delete();
+      await db.meals.where('household_id').equals(HOUSEHOLD_ID).delete();
+      await db.household_invitations.where('household_id').equals(HOUSEHOLD_ID).delete();
+    }
+  );
+}
+
 export async function initializeDatabaseSeed(): Promise<void> {
+  // Never seed fake household members (Durga Prasad, Amma, Nanna, Sister) when Supabase is active.
+  if (isSupabaseConfigured) {
+    await purgeDemoSeedData();
+    const recipeCount = await db.recipes.count();
+    if (recipeCount === 0) {
+      await db.recipes.bulkAdd(SEED_RECIPES);
+    }
+    return;
+  }
+
   const householdCount = await db.households.count();
   if (householdCount === 0) {
     await db.households.add(SEED_HOUSEHOLD);

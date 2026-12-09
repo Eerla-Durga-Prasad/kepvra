@@ -3,6 +3,8 @@ import { ShoppingBag, CalendarDays, BookOpen, ArrowRight, CheckCircle2, Clock, R
 import { HouseholdMember, Item, Meal, MealType, DayOfWeek } from '../sync/types';
 import { NavTab } from '../components/Sidebar';
 import { SyncEngineStatus } from '../sync/syncEngine';
+import type { RealtimeConnectionState } from '../sync/realtime';
+import { getTruthfulSyncDisplay } from '../sync/syncStatusHelper';
 import { cn } from '../lib/utils';
 import { KepvraLogo } from '../components/KepvraLogo';
 
@@ -13,6 +15,8 @@ interface HomeProps {
   onNavigate: (tab: NavTab) => void;
   onOpenSyncModal: () => void;
   syncStatus?: SyncEngineStatus;
+  realtimeState?: RealtimeConnectionState;
+  onlineUserIds?: Set<string>;
 }
 
 function getGreeting(): string {
@@ -29,7 +33,11 @@ export const Home: React.FC<HomeProps> = ({
   onNavigate,
   onOpenSyncModal,
   syncStatus,
+  realtimeState,
+  onlineUserIds,
 }) => {
+  const syncDisplay = getTruthfulSyncDisplay(syncStatus, realtimeState);
+  const isCurrentUserOnline = onlineUserIds ? onlineUserIds.has(currentMember.user_id) : false;
   const activeItems = items.filter((i) => !i.deleted_at);
   const remainingCount = activeItems.filter((i) => !i.checked).length;
 
@@ -99,30 +107,9 @@ export const Home: React.FC<HomeProps> = ({
             className="group flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-700 shadow-subtle cursor-pointer select-none"
             title="Sync status & outbox"
           >
-            <span
-              className={cn(
-                'w-1.5 h-1.5 rounded-full shrink-0',
-                !syncStatus?.isOnline
-                  ? 'bg-ink-400'
-                  : syncStatus?.lastError
-                  ? 'bg-amber-500'
-                  : syncStatus?.isSyncing
-                  ? 'bg-terracotta-500 animate-pulse'
-                  : (syncStatus?.pendingCount ?? 0) > 0
-                  ? 'bg-terracotta-500 animate-pulse'
-                  : 'bg-botanical-600'
-              )}
-            />
+            <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', syncDisplay.dotClass)} />
             <span className="text-[11px] font-medium text-ink-700">
-              {!syncStatus?.isOnline
-                ? 'Offline'
-                : syncStatus?.lastError
-                ? 'Sync issue'
-                : syncStatus?.isSyncing
-                ? 'Syncing'
-                : (syncStatus?.pendingCount ?? 0) > 0
-                ? `${syncStatus.pendingCount} pending`
-                : 'Synced'}
+              {syncDisplay.shortLabel}
             </span>
             <RefreshCw
               className={cn(
@@ -150,7 +137,12 @@ export const Home: React.FC<HomeProps> = ({
                 {currentMember.initials}
               </div>
             )}
-            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-botanical-500 border-2 border-white" />
+            {isCurrentUserOnline && (
+              <span
+                title="Online"
+                className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-botanical-500 border-2 border-white"
+              />
+            )}
           </button>
         </div>
       </div>
@@ -253,30 +245,35 @@ export const Home: React.FC<HomeProps> = ({
                 : 'text-botanical-700'
             )}
           >
-            {syncStatus?.isSyncing ? (
+            {syncDisplay.kind === 'syncing' ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                 <span>Syncing changes...</span>
               </>
-            ) : syncStatus?.lastError ? (
+            ) : syncDisplay.kind === 'error' ? (
               <>
                 <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-                <span>Sync issue (tap to view)</span>
+                <span>Sync error (tap to view)</span>
               </>
-            ) : (syncStatus?.pendingCount ?? 0) > 0 ? (
+            ) : syncDisplay.kind === 'pending' ? (
               <>
                 <span className="w-2 h-2 rounded-full bg-terracotta-500 animate-pulse" />
-                <span>{syncStatus?.pendingCount} pending changes</span>
+                <span>{syncDisplay.householdLabel}</span>
               </>
-            ) : !syncStatus?.isOnline ? (
+            ) : syncDisplay.kind === 'offline' ? (
               <>
                 <WifiOff className="w-3.5 h-3.5 text-ink-500" />
                 <span>Offline (saved locally)</span>
               </>
+            ) : syncDisplay.kind === 'connecting' || syncDisplay.kind === 'reconnecting' ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-ink-500" />
+                <span>{syncDisplay.householdLabel}</span>
+              </>
             ) : (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-botanical-600" />
-                <span>Synced with household</span>
+                <span>All devices in sync</span>
               </>
             )}
           </button>

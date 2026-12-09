@@ -134,7 +134,22 @@ export async function signUpWithEmailPassword(
     throw new Error(passwordValidation.message || 'Password must be at least 8 characters long.');
   }
 
-  const emailRedirectTo = getAppBaseUrl() ? `${getAppBaseUrl()}/auth/callback` : undefined;
+  let pendingInviteToken = '';
+  if (typeof window !== 'undefined') {
+    try {
+      pendingInviteToken =
+        window.sessionStorage.getItem('kepvra_pending_invite_token') || '';
+    } catch {
+      pendingInviteToken = '';
+    }
+  }
+
+  const baseUrl = getAppBaseUrl();
+  const emailRedirectTo = baseUrl
+    ? pendingInviteToken
+      ? `${baseUrl}/auth/callback?redirect=${encodeURIComponent(`/join?token=${pendingInviteToken}`)}`
+      : `${baseUrl}/auth/callback`
+    : undefined;
 
   const { data, error } = await supabase.auth.signUp({
     email: cleanEmail,
@@ -192,7 +207,22 @@ export async function resendConfirmationEmail(email: string): Promise<void> {
     throw new Error('Please enter a valid email address.');
   }
 
-  const emailRedirectTo = getAppBaseUrl() ? `${getAppBaseUrl()}/auth/callback` : undefined;
+  let pendingInviteToken = '';
+  if (typeof window !== 'undefined') {
+    try {
+      pendingInviteToken =
+        window.sessionStorage.getItem('kepvra_pending_invite_token') || '';
+    } catch {
+      pendingInviteToken = '';
+    }
+  }
+
+  const baseUrl = getAppBaseUrl();
+  const emailRedirectTo = baseUrl
+    ? pendingInviteToken
+      ? `${baseUrl}/auth/callback?redirect=${encodeURIComponent(`/join?token=${pendingInviteToken}`)}`
+      : `${baseUrl}/auth/callback`
+    : undefined;
 
   const { error } = await supabase.auth.resend({
     type: 'signup',

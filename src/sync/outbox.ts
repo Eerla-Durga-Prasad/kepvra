@@ -98,6 +98,14 @@ export async function resetFailedOperations(): Promise<number> {
   return failedOps.length;
 }
 
+export async function resetInFlightOperations(): Promise<number> {
+  const inFlightOps = await db.outbox_operations.where('status').equals('in_flight').toArray();
+  for (const op of inFlightOps) {
+    await db.outbox_operations.update(op.id, { status: 'pending' });
+  }
+  return inFlightOps.length;
+}
+
 export async function clearAllOutboxOperations(): Promise<void> {
   await db.outbox_operations.clear();
 }

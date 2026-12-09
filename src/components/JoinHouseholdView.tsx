@@ -13,8 +13,26 @@ import {
   Loader2,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { invitationService, InvitationDetails } from '../services/invitationService';
+import {
+  invitationService,
+  InvitationDetails,
+  getAppBaseUrl,
+} from '../services/invitationService';
 import { syncEngine } from '../sync/syncEngine';
+
+const PENDING_INVITE_STORAGE_KEY = 'kepvra_pending_invite_token';
+
+function formatExpiresLabel(expiresAt?: string): string {
+  if (!expiresAt) return 'Time-limited invite';
+  const target = new Date(expiresAt).getTime();
+  if (Number.isNaN(target)) return 'Time-limited invite';
+  const diffMs = target - Date.now();
+  if (diffMs <= 0) return 'Expired';
+  const hours = Math.ceil(diffMs / (1000 * 60 * 60));
+  if (hours < 24) return `Expires in ${hours}h`;
+  const days = Math.ceil(hours / 24);
+  return `Valid for ${days} day${days === 1 ? '' : 's'}`;
+}
 
 interface JoinHouseholdViewProps {
   token: string;
@@ -39,6 +57,7 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Join status
@@ -48,6 +67,14 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
   // 1. Validate invitation and verify existing session on mount
   useEffect(() => {
     let isMounted = true;
+
+    try {
+      if (token && typeof window !== 'undefined') {
+        window.sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, token);
+      }
+    } catch {
+      // Ignore storage failures
+    }
 
     async function init() {
       setLoading(true);
@@ -74,6 +101,9 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
         }
 
         setDetails(info);
+        if (info.invited_name) {
+          setDisplayName((prev) => prev || info.invited_name || '');
+        }
 
         // Check auth status
         if (isSupabaseConfigured && supabase) {
@@ -114,23 +144,30 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthNotice(null);
     setAuthLoading(true);
 
     try {
       if (isSupabaseConfigured && supabase) {
         if (authMode === 'signup') {
+          const joinReturnUrl = `${getAppBaseUrl()}/auth/callback?redirect=${encodeURIComponent(`/join?token=${token}`)}`;
           const { data, error } = await supabase.auth.signUp({
             email: email.trim(),
             password: password.trim(),
             options: {
+              emailRedirectTo: joinReturnUrl,
               data: {
                 full_name: displayName.trim() || undefined,
               },
             },
           });
           if (error) throw error;
-          if (data.user) {
+          if (data.session && data.user) {
             setAuthUser({ id: data.user.id, email: data.user.email });
+          } else if (data.user) {
+            setAuthNotice(
+              'Check your email to confirm your account, then return to accept this household invitation.'
+            );
           }
         } else {
           const { data, error } = await supabase.auth.signInWithPassword({
@@ -151,7 +188,7 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
           throw new Error('Please enter your name to proceed.');
         }
         const generatedId = `usr_${displayName.toLowerCase().replace(/\s+/g, '_')}_${Math.random().toString(36).substring(2, 6)}`;
-        setAuthUser({ id: generatedId, email: `${generatedId}@kept.local` });
+        setAuthUser({ id: generatedId, email: `${generatedId}@kepvra.local` });
       }
     } catch (err: unknown) {
       setAuthError((err as Error)?.message || 'Authentication failed');
@@ -187,12 +224,18 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
         setIsJoined(true);
       }
 
+      try {
+        window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+      } catch {
+        // Ignore storage failures
+      }
+
       // Update sync engine with the joining user ID
       syncEngine.setCurrentUserId(authUser.id);
 
       setTimeout(() => {
-        onJoinSuccess(result.household_id || details.household_id || 'h_default_household_01');
-      }, 1600);
+        onJoinSuccess(result.household_id || details.household_id || '');
+      }, 1400);
     } catch (err: unknown) {
       setErrorMsg((err as Error)?.message || 'Failed to join household.');
     } finally {
@@ -293,7 +336,7 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
             Household Invitation
           </span>
           <h1 className="font-serif text-2xl sm:text-3xl font-normal text-ink-900 leading-snug break-words">
-            Join {details?.household_name || 'Prasad Household'}
+            Join {details?.household_name || 'Shared Household'}
           </h1>
           <p className="text-xs sm:text-sm text-ink-600 max-w-sm mx-auto font-normal leading-relaxed">
             <span className="font-medium text-ink-900">{details?.inviter_name || 'A family member'}</span> invited you to share grocery lists, meal plans, and kitchen inventory.
@@ -310,7 +353,7 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
             </div>
             <div className="flex items-center gap-1.5 text-ink-500">
               <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span>Valid for 7 days</span>
+              <span>{formatExpiresLabel(details?.expires_at)}</span>
             </div>
           </div>
 
@@ -348,6 +391,12 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
                 </div>
               )}
 
+              {authNotice && (
+                <div className="p-3 bg-botanical-50 border border-botanical-200 rounded-xl text-xs text-botanical-800 leading-relaxed">
+                  {authNotice}
+                </div>
+              )}
+
               <form onSubmit={handleAuthSubmit} className="space-y-3">
                 {(!isSupabaseConfigured || authMode === 'signup') && (
                   <div>
@@ -359,7 +408,7 @@ export const JoinHouseholdView: React.FC<JoinHouseholdViewProps> = ({
                       <input
                         type="text"
                         required
-                        placeholder="e.g. Durga Prasad"
+                        placeholder="e.g. Ananya"
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         className="w-full pl-9 pr-3 py-2.5 bg-cream-50 border border-borderWarm rounded-xl text-sm text-ink-900 focus:outline-none focus:border-terracotta-500"

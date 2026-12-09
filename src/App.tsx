@@ -3,7 +3,10 @@ import { db } from './db/database';
 import {
   Item,
   CategoryType,
+  Household as HouseholdType,
+  HouseholdInvitation,
   HouseholdMember,
+  GroceryList,
   Recipe,
   Meal,
   RecipeIngredient,
@@ -11,8 +14,10 @@ import {
   MealType,
 } from './sync/types';
 import { syncEngine, SyncEngineStatus } from './sync/syncEngine';
-import { realtimeCoordinator } from './sync/realtime';
+import { realtimeCoordinator, type RealtimeConnectionState } from './sync/realtime';
 import { initializeDatabaseSeed } from './lib/seedData';
+import { householdService, clearLocalHouseholdCache, extractInitials } from './services/householdService';
+import { invitationService } from './services/invitationService';
 import { enqueueOutboxOperation, generateUUID } from './sync/outbox';
 import { applyLocalItemUpdate } from './sync/conflictResolver';
 import { detectGroceryCategory } from './lib/groceryCategorizer';
@@ -37,7 +42,7 @@ import { Groceries } from './pages/Groceries';
 import { Home } from './pages/Home';
 import { Meals } from './pages/Meals';
 import { Recipes } from './pages/Recipes';
-import { Household } from './pages/Household';
+import { HouseholdPage } from './pages/Household';
 import { Settings } from './pages/Settings';
 import { MobileGroceryView } from './pages/MobileGroceryView';
 
@@ -99,11 +104,18 @@ export const App: React.FC = () => {
   const [isHouseholdModalOpen, setIsHouseholdModalOpen] = useState(false);
 
   // Data state
+  const [household, setHousehold] = useState<HouseholdType | null>(null);
+  const [lists, setLists] = useState<GroceryList[]>([]);
+  const [invitations, setInvitations] = useState<HouseholdInvitation[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [members, setMembers] = useState<HouseholdMember[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [currentMember, setCurrentMember] = useState<HouseholdMember | null>(null);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [realtimeState, setRealtimeState] = useState<RealtimeConnectionState>(
+    realtimeCoordinator.getConnectionState()
+  );
 
   // Auth state
   const [authUser, setAuthUser] = useState<KeptAuthUser | null>(null);
@@ -175,17 +187,64 @@ export const App: React.FC = () => {
   const [syncStatus, setSyncStatus] = useState<SyncEngineStatus>(syncEngine.getStatus());
 
   // Invitation token detection from URL
-  const [inviteToken, setInviteToken] = useState<string | null>(getInviteTokenFromLocation);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    const fromUrl = getInviteTokenFromLocation();
+    if (fromUrl) {
+      try {
+        window.sessionStorage.setItem('kepvra_pending_invite_token', fromUrl);
+      } catch {
+        // Ignore storage failures
+      }
+      return fromUrl;
+    }
+    return null;
+  });
+
+  const restorePendingInviteIfAny = useCallback((): string | null => {
+    const urlToken = getInviteTokenFromLocation();
+    if (urlToken) return urlToken;
+
+    if (typeof window !== 'undefined') {
+      const searchParams = new URLSearchParams(window.location.search);
+      const redirectParam = searchParams.get('redirect');
+      if (redirectParam && redirectParam.includes('token=')) {
+        try {
+          const parsed = new URL(redirectParam, window.location.origin);
+          const tokenFromRedirect = parsed.searchParams.get('token');
+          if (tokenFromRedirect) return tokenFromRedirect.trim();
+        } catch {
+          // Ignore malformed redirect
+        }
+      }
+      try {
+        const stored = window.sessionStorage.getItem('kepvra_pending_invite_token');
+        if (stored) return stored.trim();
+      } catch {
+        // Ignore storage failures
+      }
+    }
+    return null;
+  }, []);
 
   const handleSignOut = useCallback(async () => {
+    await realtimeCoordinator.disconnect();
     setAuthUser(null);
     setAuthView('signin');
-    syncEngine.setCurrentUserId('durga_prasad');
+    setHousehold(null);
+    setLists([]);
+    setInvitations([]);
+    setMembers([]);
+    setCurrentMember(null);
+    setItems([]);
+    setMeals([]);
+    setOnlineUserIds(new Set());
+    syncEngine.setCurrentUserId('');
+    await clearLocalHouseholdCache();
     if (supabase) {
       try {
         await signOutCurrentUser();
       } catch {
-        // Ignore sign-out failures; local data stays intact.
+        // Ignore sign-out failures
       }
     }
   }, []);
@@ -294,8 +353,18 @@ export const App: React.FC = () => {
       }
 
       if (event === 'SIGNED_OUT') {
+        void realtimeCoordinator.disconnect();
         setAuthUser(null);
         setIsRecoveryActive(false);
+        setHousehold(null);
+        setLists([]);
+        setInvitations([]);
+        setMembers([]);
+        setCurrentMember(null);
+        setItems([]);
+        setMeals([]);
+        setOnlineUserIds(new Set());
+        syncEngine.setCurrentUserId('');
         return;
       }
 
@@ -327,71 +396,153 @@ export const App: React.FC = () => {
     };
   }, [isRecoveryActive, isEmailConfirmationActive]);
 
-  // Load data from Dexie
-  const refreshAllData = useCallback(async () => {
-    const [loadedItems, loadedMembers, loadedRecipes, loadedMeals] = await Promise.all([
-      db.items.toArray(),
-      db.household_members.toArray(),
-      db.recipes.toArray(),
-      db.meals.toArray(),
-    ]);
+  // Load data from Supabase (when authenticated) or Dexie
+  const reloadFromDexie = useCallback(async () => {
+    const [loadedHouseholds, loadedLists, loadedInvites, loadedItems, loadedMembers, loadedRecipes, loadedMeals] =
+      await Promise.all([
+        db.households.toArray(),
+        db.lists.toArray(),
+        db.household_invitations.toArray(),
+        db.items.toArray(),
+        db.household_members.toArray(),
+        db.recipes.toArray(),
+        db.meals.toArray(),
+      ]);
 
+    setHousehold(loadedHouseholds[0] || null);
+    setLists(loadedLists);
+    setInvitations(loadedInvites);
     setItems(loadedItems);
     setMembers(loadedMembers);
     setRecipes(loadedRecipes);
     setMeals(loadedMeals);
 
+    const activeUserId = authUser?.id || syncEngine.getCurrentUserId();
     if (loadedMembers.length > 0) {
-      const activeUserId = syncEngine.getCurrentUserId();
       const authenticatedMember =
-        (currentMember && loadedMembers.some((m) => m.id === currentMember.id && (m.role === 'Owner' || m.user_id === activeUserId))
-          ? loadedMembers.find((m) => m.id === currentMember.id)!
-          : null) ||
-        loadedMembers.find((m) => m.role === 'Owner') ||
-        loadedMembers.find((m) => m.user_id === activeUserId) ||
-        loadedMembers[0];
+        (activeUserId ? loadedMembers.find((m) => m.user_id === activeUserId) : null) ||
+        (!isSupabaseConfigured ? loadedMembers.find((m) => m.role === 'Owner') || loadedMembers[0] : null);
 
-      if (!currentMember || currentMember.id !== authenticatedMember.id) {
-        setCurrentMember(authenticatedMember);
+      setCurrentMember(authenticatedMember || null);
+      if (authenticatedMember && !syncEngine.getCurrentUserId()) {
         syncEngine.setCurrentUserId(authenticatedMember.user_id);
       }
+    } else {
+      setCurrentMember(null);
     }
-  }, [currentMember]);
+  }, [authUser?.id]);
 
-  const handleAuthenticated = useCallback(async (user: KeptAuthUser) => {
-    setAuthUser(user);
-    const profile = getStoredProfile(user.id) ?? {};
-    saveProfileForUser(user.id, {
-      full_name: user.full_name || profile.full_name,
-      avatar_url: user.avatar_url || profile.avatar_url,
-    });
-    syncEngine.setCurrentUserId(user.id);
-    normalizeUrlAfterAuth();
+  const refreshAllData = useCallback(async () => {
+    await initializeDatabaseSeed();
+    const loadedRecipes = await db.recipes.toArray();
+    setRecipes(loadedRecipes);
 
-    const matchingMember = members.find((member) => member.user_id === user.id)
-      || members.find((member) => member.name.toLowerCase() === (user.full_name || '').toLowerCase());
+    if (isSupabaseConfigured && supabase) {
+      const uid = authUser?.id || syncEngine.getCurrentUserId();
+      if (!uid) {
+        setHousehold(null);
+        setLists([]);
+        setInvitations([]);
+        setMembers([]);
+        setCurrentMember(null);
+        setItems([]);
+        setMeals([]);
+        return;
+      }
 
-    if (matchingMember) {
-      setCurrentMember(matchingMember);
+      const result = await householdService.fetchAuthorizedHousehold(uid);
+      if (result.status === 'ok') {
+        const snap = result.snapshot;
+        setHousehold(snap.household);
+        setLists(snap.lists);
+        setInvitations(snap.invitations);
+        setMembers(snap.members);
+        setCurrentMember(snap.activeMember);
+        setItems(snap.items);
+        setMeals(snap.meals);
+        syncEngine.refreshStatus();
+        return;
+      }
+
+      if (result.status === 'no_household') {
+        setHousehold(null);
+        setLists([]);
+        setInvitations([]);
+        setMembers([]);
+        setCurrentMember(null);
+        setItems([]);
+        setMeals([]);
+        await realtimeCoordinator.disconnect();
+        return;
+      }
+
+      if (result.status === 'offline_fallback' && result.snapshot) {
+        const snap = result.snapshot;
+        setHousehold(snap.household);
+        setLists(snap.lists);
+        setInvitations(snap.invitations);
+        setMembers(snap.members);
+        setCurrentMember(snap.activeMember);
+        setItems(snap.items);
+        setMeals(snap.meals);
+        syncEngine.refreshStatus();
+        return;
+      }
+
+      setHousehold(null);
+      setLists([]);
+      setInvitations([]);
+      setMembers([]);
+      setCurrentMember(null);
+      setItems([]);
+      setMeals([]);
+      return;
     }
 
-    await refreshAllData();
-  }, [members, refreshAllData]);
+    await reloadFromDexie();
+  }, [authUser?.id, reloadFromDexie]);
 
-  // Initial load & listeners
+  const handleAuthenticated = useCallback(
+    async (user: KeptAuthUser) => {
+      setAuthUser(user);
+      const profile = getStoredProfile(user.id) ?? {};
+      saveProfileForUser(user.id, {
+        full_name: user.full_name || profile.full_name,
+        avatar_url: user.avatar_url || profile.avatar_url,
+      });
+      syncEngine.setCurrentUserId(user.id);
+      normalizeUrlAfterAuth();
+
+      const pendingInvite = restorePendingInviteIfAny();
+      if (pendingInvite) {
+        setInviteToken(pendingInvite);
+      }
+
+      await refreshAllData();
+    },
+    [refreshAllData, restorePendingInviteIfAny]
+  );
+
+  // Initial load & sync listeners
   useEffect(() => {
     let unsubscribeSync: (() => void) | undefined;
+    let unsubscribePresence: (() => void) | undefined;
+    let unsubscribeRealtimeState: (() => void) | undefined;
 
     const setup = async () => {
       try {
-        await initializeDatabaseSeed();
         await refreshAllData();
         realtimeCoordinator.init();
 
         unsubscribeSync = syncEngine.subscribe((status) => {
           setSyncStatus(status);
-          // Refresh local items state when sync finishes
           db.items.toArray().then(setItems);
+        });
+        unsubscribePresence = realtimeCoordinator.subscribePresence((onlineIds) => {
+          setOnlineUserIds(onlineIds);
+        });
+        unsubscribeRealtimeState = realtimeCoordinator.subscribeConnectionState((state) => {
+          setRealtimeState(state);
         });
       } finally {
         setIsDataReady(true);
@@ -402,8 +553,77 @@ export const App: React.FC = () => {
 
     return () => {
       if (unsubscribeSync) unsubscribeSync();
+      if (unsubscribePresence) unsubscribePresence();
+      if (unsubscribeRealtimeState) unsubscribeRealtimeState();
     };
   }, [refreshAllData]);
+
+  // Household-scoped Supabase Realtime + Presence connection lifecycle
+  const activeHouseholdIdForRealtime =
+    household?.id || currentMember?.household_id || members[0]?.household_id || '';
+  const authenticatedUserId = authUser?.id || '';
+  const hasVerifiedMembership = Boolean(
+    authenticatedUserId &&
+      activeHouseholdIdForRealtime &&
+      members.some(
+        (m) =>
+          m.user_id === authenticatedUserId &&
+          m.household_id === activeHouseholdIdForRealtime
+      )
+  );
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !authenticatedUserId || !hasVerifiedMembership) {
+      void realtimeCoordinator.disconnect();
+      return;
+    }
+
+    void realtimeCoordinator.connectHousehold(activeHouseholdIdForRealtime, authenticatedUserId, {
+      onMembersChanged: async () => {
+        await reloadFromDexie();
+      },
+      onMembershipRevoked: async () => {
+        await clearLocalHouseholdCache();
+        await realtimeCoordinator.disconnect();
+        setHousehold(null);
+        setLists([]);
+        setInvitations([]);
+        setMembers([]);
+        setCurrentMember(null);
+        setItems([]);
+        setMeals([]);
+        setCurrentTab('household');
+      },
+      onHouseholdChanged: async (updated) => {
+        setHousehold(updated);
+      },
+      onInvitationsChanged: async () => {
+        const latestInvites = await db.household_invitations
+          .where('household_id')
+          .equals(activeHouseholdIdForRealtime)
+          .toArray();
+        setInvitations(latestInvites);
+      },
+      onItemsChanged: async () => {
+        const latestItems = await db.items
+          .where('household_id')
+          .equals(activeHouseholdIdForRealtime)
+          .toArray();
+        setItems(latestItems);
+      },
+      onMealsChanged: async () => {
+        const latestMeals = await db.meals
+          .where('household_id')
+          .equals(activeHouseholdIdForRealtime)
+          .toArray();
+        setMeals(latestMeals);
+      },
+    });
+
+    return () => {
+      void realtimeCoordinator.disconnect();
+    };
+  }, [activeHouseholdIdForRealtime, authenticatedUserId, hasVerifiedMembership, reloadFromDexie]);
 
   // Brief settle & smooth fade-out for the mobile KEPVRA splash screen
   useEffect(() => {
@@ -461,13 +681,21 @@ export const App: React.FC = () => {
   }) => {
     const householdId =
       newItem.household_id ||
+      household?.id ||
       currentMember?.household_id ||
       members[0]?.household_id ||
-      'h_default_household_01';
+      (isSupabaseConfigured ? '' : 'h_default_household_01');
+
+    if (!householdId) {
+      handleSelectTab('household');
+      return;
+    }
+
+    const activeListId = lists[0]?.id || (isSupabaseConfigured ? householdId : 'l_main_kitchen_list_01');
 
     const created = await syncEngine.createItem({
       household_id: householdId,
-      list_id: 'l_main_kitchen_list_01',
+      list_id: activeListId,
       name: newItem.name,
       quantity: newItem.quantity,
       category: newItem.category,
@@ -481,7 +709,10 @@ export const App: React.FC = () => {
 
   const handleRemoveAllItems = async () => {
     const activeHouseholdId =
-      currentMember?.household_id || members[0]?.household_id || 'h_default_household_01';
+      household?.id ||
+      currentMember?.household_id ||
+      members[0]?.household_id ||
+      (isSupabaseConfigured ? '' : 'h_default_household_01');
 
     // Only target active grocery items belonging to the currently selected household list
     const itemsToRemove = items.filter(
@@ -575,13 +806,15 @@ export const App: React.FC = () => {
     servings?: number;
     calories_per_serving?: number;
   }) => {
+    const resolvedHouseholdId =
+      household?.id || currentMember?.household_id || members[0]?.household_id || params.household_id;
     const clientId = syncEngine.getClientId();
     if (params.existingMealId) {
       const existing = await db.meals.get(params.existingMealId);
       const updated: Meal = {
         ...(existing || {}),
         id: params.existingMealId,
-        household_id: params.household_id,
+        household_id: resolvedHouseholdId,
         date: params.date,
         week_start: params.week_start,
         day_of_week: params.day_of_week,
@@ -612,7 +845,7 @@ export const App: React.FC = () => {
     } else {
       const newMeal: Meal = {
         id: generateUUID(),
-        household_id: params.household_id,
+        household_id: resolvedHouseholdId,
         date: params.date,
         week_start: params.week_start,
         day_of_week: params.day_of_week,
@@ -703,22 +936,19 @@ export const App: React.FC = () => {
     }
   };
 
-  // Household Member Add
+  // Household Member Add (local demo fallback only)
   const handleAddHouseholdMember = async (name: string, role: 'Owner' | 'Member') => {
-    const initials = name
-      .split(' ')
-      .map((p) => p[0])
-      .join('')
-      .toUpperCase()
-      .substring(0, 2);
+    if (isSupabaseConfigured) return;
+    const targetHouseholdId = household?.id || currentMember?.household_id || members[0]?.household_id;
+    if (!targetHouseholdId) return;
 
     const newMem: HouseholdMember = {
       id: `m_${Date.now()}`,
-      household_id: 'h_default_household_01',
+      household_id: targetHouseholdId,
       user_id: name.toLowerCase().replace(/\s+/g, '_'),
       name,
       role,
-      initials,
+      initials: extractInitials(name),
       created_at: new Date().toISOString(),
     };
 
@@ -727,8 +957,20 @@ export const App: React.FC = () => {
     setIsHouseholdModalOpen(false);
   };
 
-  // Household Member Update (Offline-First via Dexie + Outbox)
+  // Household Member Profile Update
   const handleUpdateHouseholdMember = async (updated: HouseholdMember) => {
+    if (isSupabaseConfigured && supabase) {
+      const res = await householdService.updateMemberProfile(updated);
+      if (res.success) {
+        const normalized = { ...updated, initials: extractInitials(updated.name) };
+        setMembers((prev) => prev.map((m) => (m.id === normalized.id ? normalized : m)));
+        if (currentMember?.id === normalized.id) {
+          setCurrentMember(normalized);
+        }
+      }
+      return;
+    }
+
     const clientId = syncEngine.getClientId();
     await db.transaction('rw', db.household_members, db.outbox_operations, async () => {
       await db.household_members.put(updated);
@@ -745,6 +987,42 @@ export const App: React.FC = () => {
     if (currentMember?.id === updated.id) {
       setCurrentMember(updated);
     }
+  };
+
+  const handleRemoveHouseholdMember = async (memberId: string) => {
+    const res = await householdService.removeMember(memberId);
+    if (res.success) {
+      setMembers((prev) => prev.filter((m) => m.id !== memberId));
+    }
+    return res;
+  };
+
+  const handleCreateHousehold = async (householdName: string, ownerName: string) => {
+    const res = await householdService.createHousehold(
+      householdName,
+      ownerName,
+      authUser?.avatar_url || undefined
+    );
+    if (res.success) {
+      await refreshAllData();
+    }
+    return res;
+  };
+
+  const handleRevokeInvitation = async (invitationId: string) => {
+    const res = await invitationService.revokeInvitation(invitationId);
+    if (res.success) {
+      setInvitations((prev) =>
+        prev.map((inv) => (inv.id === invitationId ? { ...inv, status: 'revoked' } : inv))
+      );
+    }
+  };
+
+  const refreshInvitationsList = async () => {
+    const hhId = household?.id || currentMember?.household_id || members[0]?.household_id;
+    if (!hhId) return;
+    const latest = await invitationService.listInvitations(hhId);
+    setInvitations(latest);
   };
 
   const activeGroceryCount = items.filter((i) => !i.deleted_at && !i.checked).length;
@@ -772,8 +1050,14 @@ export const App: React.FC = () => {
       <EmailVerificationView
         onVerificationComplete={async (user) => {
           setIsEmailConfirmationActive(false);
+          const pendingInvite = restorePendingInviteIfAny();
           await handleAuthenticated(user);
-          if (typeof window !== 'undefined' && window.history?.replaceState) {
+          if (pendingInvite) {
+            setInviteToken(pendingInvite);
+            if (typeof window !== 'undefined' && window.history?.replaceState) {
+              window.history.replaceState({}, '', `/join?token=${encodeURIComponent(pendingInvite)}`);
+            }
+          } else if (typeof window !== 'undefined' && window.history?.replaceState) {
             window.history.replaceState({}, '', '/');
           }
         }}
@@ -846,6 +1130,22 @@ export const App: React.FC = () => {
     );
   }
 
+  const fallbackMemberProfile: HouseholdMember = {
+    id: `temp_${authUser.id}`,
+    user_id: authUser.id,
+    household_id: household?.id || '',
+    name: authUser.full_name || (authUser.email ? authUser.email.split('@')[0] : 'Member'),
+    initials: extractInitials(
+      authUser.full_name || (authUser.email ? authUser.email.split('@')[0] : 'Member')
+    ),
+    avatar_url: authUser.avatar_url || undefined,
+    role: 'Member',
+    created_at: '',
+  };
+
+  const resolvedCurrentMember = currentMember || members.find((m) => m.user_id === authUser.id) || fallbackMemberProfile;
+  const isOwner = resolvedCurrentMember.role === 'Owner' && Boolean(household?.id || currentMember?.household_id);
+
   return (
     <div className="min-h-screen bg-cream-100 flex flex-col font-sans text-ink-900">
       {!splashDismissed && <MobileSplashScreen isExiting={splashExiting} />}
@@ -860,6 +1160,11 @@ export const App: React.FC = () => {
           onOpenSyncModal={() => setIsSyncModalOpen(true)}
           isOnline={syncStatus.isOnline}
           pendingCount={syncStatus.pendingCount}
+          syncStatus={syncStatus}
+          realtimeState={realtimeState}
+          onlineUserIds={onlineUserIds}
+          currentAuthUserId={authUser.id}
+          isOwner={isOwner}
         />
 
         {/* Main Content Area */}
@@ -904,12 +1209,14 @@ export const App: React.FC = () => {
 
           {currentTab === 'home' && (
             <Home
-              currentMember={currentMember || members[0] || { id: 'm_dp', name: 'Durga Prasad', initials: 'DP', role: 'Owner', user_id: 'durga_prasad', household_id: 'h1', created_at: '' }}
+              currentMember={resolvedCurrentMember}
               items={items}
               meals={meals}
               onNavigate={handleSelectTab}
               onOpenSyncModal={() => setIsSyncModalOpen(true)}
               syncStatus={syncStatus}
+              realtimeState={realtimeState}
+              onlineUserIds={onlineUserIds}
             />
           )}
 
@@ -934,17 +1241,27 @@ export const App: React.FC = () => {
           )}
 
           {currentTab === 'household' && (
-            <Household
+            <HouseholdPage
+              household={household}
               members={members}
-              currentMember={currentMember || members[0]}
+              currentMember={resolvedCurrentMember}
+              currentAuthUserId={authUser.id}
+              onlineUserIds={onlineUserIds}
+              realtimeState={realtimeState}
+              syncStatus={syncStatus}
+              invitations={invitations}
               onOpenInviteModal={() => setIsHouseholdModalOpen(true)}
               onUpdateMember={handleUpdateHouseholdMember}
+              onRemoveMember={handleRemoveHouseholdMember}
+              onRevokeInvitation={handleRevokeInvitation}
+              onCreateHousehold={handleCreateHousehold}
+              onJoinWithToken={(token) => setInviteToken(token)}
             />
           )}
 
           {currentTab === 'settings' && (
             <Settings
-              currentMember={currentMember || members[0]}
+              currentMember={resolvedCurrentMember}
               members={members}
               onSelectMember={setCurrentMember}
               onRefreshAllData={refreshAllData}
@@ -968,7 +1285,7 @@ export const App: React.FC = () => {
         onAddItem={handleCreateItem}
         defaultCategory={addItemCategory}
         members={members}
-        currentMember={currentMember}
+        currentMember={resolvedCurrentMember}
       />
 
       {/* Sync Status Screen / Modal */}
@@ -984,6 +1301,14 @@ export const App: React.FC = () => {
         isOpen={isHouseholdModalOpen}
         onClose={() => setIsHouseholdModalOpen(false)}
         members={members}
+        householdId={household?.id || currentMember?.household_id || members[0]?.household_id}
+        householdName={household?.name}
+        currentAuthUserId={authUser.id}
+        isOwner={isOwner}
+        onlineUserIds={onlineUserIds}
+        invitations={invitations}
+        onRevokeInvitation={handleRevokeInvitation}
+        onInvitationCreated={refreshInvitationsList}
         onAddMember={handleAddHouseholdMember}
       />
     </div>

@@ -6,6 +6,8 @@ import {
   removeCompletedOperation,
   markOperationFailed,
   enqueueOutboxOperation,
+  resetFailedOperations,
+  resetInFlightOperations,
   generateUUID,
 } from './outbox';
 import { resolveItemConflict, applyLocalItemUpdate } from './conflictResolver';
@@ -16,6 +18,7 @@ export interface SyncEngineStatus {
   isSimulatedOffline: boolean;
   isSyncing: boolean;
   pendingCount: number;
+  failedCount?: number;
   lastSyncedAt: string | null;
   lastError: string | null;
   conflictHistory: ConflictLogEntry[];
@@ -31,7 +34,7 @@ class SyncEngine {
   private conflictHistory: ConflictLogEntry[] = [];
   private listeners: Set<SyncListener> = new Set();
   private clientId: string = `device_${Math.random().toString(36).substring(2, 9)}`;
-  private currentUserId: string = 'durga_prasad';
+  private currentUserId: string = '';
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -54,7 +57,7 @@ class SyncEngine {
 
   public isEffectivelyOnline(): boolean {
     if (this.isSimulatedOffline) return false;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     return true;
   }
 
@@ -74,6 +77,14 @@ class SyncEngine {
     return await db.outbox_operations.where('status').equals('pending').count();
   }
 
+  public async getFailedCount(): Promise<number> {
+    return await db.outbox_operations.where('status').equals('failed').count();
+  }
+
+  public refreshStatus(): void {
+    void this.notify();
+  }
+
   public subscribe(listener: SyncListener): () => void {
     this.listeners.add(listener);
     this.notify();
@@ -81,10 +92,14 @@ class SyncEngine {
   }
 
   private async notify(): Promise<void> {
-    const pendingCount = await this.getPendingCount();
+    const [pendingCount, failedCount] = await Promise.all([
+      this.getPendingCount(),
+      this.getFailedCount(),
+    ]);
     const status: SyncEngineStatus = {
       ...this.getStatus(),
       pendingCount,
+      failedCount,
     };
     this.listeners.forEach((cb) => cb(status));
   }
@@ -208,7 +223,11 @@ class SyncEngine {
     this.isSyncing = true;
     this.notify();
 
+    let hadFailure = false;
+
     try {
+      await resetInFlightOperations();
+      await resetFailedOperations();
       const operations = await getPendingOperations();
 
       for (const op of operations) {
@@ -235,6 +254,7 @@ class SyncEngine {
 
           await removeCompletedOperation(op.id);
         } catch (err: unknown) {
+          hadFailure = true;
           const message = err instanceof Error ? err.message : String(err);
           this.lastError = message;
           await markOperationFailed(op.id, message);
@@ -244,8 +264,10 @@ class SyncEngine {
         }
       }
 
-      this.lastSyncedAt = new Date().toISOString();
-      this.lastError = null;
+      if (!hadFailure) {
+        this.lastSyncedAt = new Date().toISOString();
+        this.lastError = null;
+      }
     } finally {
       this.isSyncing = false;
       this.notify();
@@ -255,11 +277,19 @@ class SyncEngine {
   private async syncToSupabase(op: OutboxOperation): Promise<void> {
     if (!supabase) return;
 
+    const { sync_status: _localSyncStatus, ...remotePayload } = op.payload as Record<
+      string,
+      unknown
+    > & { sync_status?: unknown };
+
     if (op.operation_type === 'INSERT') {
-      const { error } = await supabase.from(op.entity_type).upsert(op.payload);
+      const { error } = await supabase.from(op.entity_type).upsert(remotePayload);
       if (error) throw error;
     } else if (op.operation_type === 'UPDATE') {
-      const { error } = await supabase.from(op.entity_type).update(op.payload).eq('id', op.entity_id);
+      const { error } = await supabase
+        .from(op.entity_type)
+        .update(remotePayload)
+        .eq('id', op.entity_id);
       if (error) throw error;
     } else if (op.operation_type === 'DELETE') {
       const { error } = await supabase.from(op.entity_type).delete().eq('id', op.entity_id);

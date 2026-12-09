@@ -9,7 +9,10 @@ export interface InvitationDetails {
   household_id?: string;
   household_name?: string;
   inviter_name?: string;
+  invited_name?: string;
   role?: 'Owner' | 'Member';
+  max_uses?: number;
+  use_count?: number;
   expires_at?: string;
 }
 
@@ -87,6 +90,8 @@ export class InvitationService {
     inviterId: string;
     role?: 'Owner' | 'Member';
     expiresInDays?: number;
+    maxUses?: number;
+    invitedName?: string;
   }): Promise<{
     token: string;
     inviteUrl: string;
@@ -98,7 +103,13 @@ export class InvitationService {
       inviterId,
       role = 'Member',
       expiresInDays = 7,
+      maxUses = 1,
+      invitedName,
     } = params;
+
+    if (!householdId) {
+      throw new Error('Household ID is required to create an invitation.');
+    }
 
     const token = generateSecureToken();
     const tokenHash = await hashToken(token);
@@ -107,12 +118,26 @@ export class InvitationService {
     const id = generateUUID();
 
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.rpc('create_household_invitation', {
+      let { data, error } = await supabase.rpc('create_household_invitation', {
         p_household_id: householdId,
         p_token_hash: tokenHash,
         p_role: role,
         p_expires_in_days: expiresInDays,
+        p_max_uses: maxUses,
+        p_invited_name: invitedName?.trim() || null,
       });
+
+      // Graceful fallback if the remote SQL RPC is still on the 4-argument signature
+      if (error && error.message?.includes('p_max_uses')) {
+        const fallbackRes = await supabase.rpc('create_household_invitation', {
+          p_household_id: householdId,
+          p_token_hash: tokenHash,
+          p_role: role,
+          p_expires_in_days: expiresInDays,
+        });
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
       if (error) {
         throw new Error(`Failed to create cloud invitation: ${error.message}`);
@@ -120,6 +145,21 @@ export class InvitationService {
 
       const returnedId = (data as { id?: string })?.id || id;
       const returnedExpiresAt = (data as { expires_at?: string })?.expires_at || expiresAt;
+
+      await db.household_invitations.put({
+        id: returnedId,
+        household_id: householdId,
+        inviter_id: inviterId,
+        token,
+        token_hash: tokenHash,
+        invited_name: invitedName?.trim() || undefined,
+        role,
+        status: 'pending',
+        max_uses: maxUses,
+        use_count: 0,
+        expires_at: returnedExpiresAt,
+        created_at: now,
+      });
 
       return {
         id: returnedId,
@@ -136,8 +176,11 @@ export class InvitationService {
       inviter_id: inviterId,
       token,
       token_hash: tokenHash,
+      invited_name: invitedName?.trim() || undefined,
       role,
       status: 'pending',
+      max_uses: maxUses,
+      use_count: 0,
       expires_at: expiresAt,
       created_at: now,
     };
@@ -150,6 +193,85 @@ export class InvitationService {
       inviteUrl: `${getAppBaseUrl()}/join?token=${token}`,
       expiresAt,
     };
+  }
+
+  public async listInvitations(householdId: string): Promise<HouseholdInvitation[]> {
+    if (!householdId) return [];
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('household_invitations')
+        .select('*')
+        .eq('household_id', householdId)
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        const localExisting = await db.household_invitations
+          .where('household_id')
+          .equals(householdId)
+          .toArray();
+        const localTokenMap = new Map(
+          localExisting.filter((i) => i.token).map((i) => [i.id, i.token])
+        );
+
+        const mapped: HouseholdInvitation[] = data.map((row) => ({
+          id: String(row.id),
+          household_id: String(row.household_id),
+          inviter_id: String(row.inviter_id),
+          token: localTokenMap.get(String(row.id)) || '',
+          token_hash: String(row.token_hash || ''),
+          invited_name: row.invited_name ? String(row.invited_name) : undefined,
+          role: row.role === 'Owner' ? 'Owner' : 'Member',
+          status: (row.status as HouseholdInvitation['status']) || 'pending',
+          max_uses: typeof row.max_uses === 'number' ? row.max_uses : 1,
+          use_count: typeof row.use_count === 'number' ? row.use_count : 0,
+          expires_at: String(row.expires_at),
+          created_at: String(row.created_at),
+          accepted_at: row.accepted_at ? String(row.accepted_at) : undefined,
+          accepted_by: row.accepted_by ? String(row.accepted_by) : undefined,
+        }));
+        await db.household_invitations.bulkPut(mapped);
+        return mapped;
+      }
+    }
+
+    return await db.household_invitations
+      .where('household_id')
+      .equals(householdId)
+      .toArray();
+  }
+
+  public async revokeInvitation(
+    invitationId: string
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!invitationId) {
+      return { success: false, error: 'Missing invitation ID' };
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.rpc('revoke_household_invitation', {
+        p_invitation_id: invitationId,
+      });
+
+      if (error) {
+        // Fallback to direct owner RLS update if custom RPC isn't deployed yet
+        const { error: updateErr } = await supabase
+          .from('household_invitations')
+          .update({ status: 'revoked' })
+          .eq('id', invitationId);
+        if (updateErr) {
+          return { success: false, error: updateErr.message };
+        }
+      } else if ((data as { success?: boolean; error?: string })?.success === false) {
+        return {
+          success: false,
+          error: (data as { error?: string }).error || 'Could not revoke invitation',
+        };
+      }
+    }
+
+    await db.household_invitations.update(invitationId, { status: 'revoked' });
+    return { success: true };
   }
 
   /**
@@ -217,7 +339,7 @@ export class InvitationService {
       return { valid: false, reason: 'revoked' };
     }
 
-    if (inv.status === 'accepted') {
+    if (inv.status === 'accepted' || (inv.max_uses && (inv.use_count ?? 0) >= inv.max_uses)) {
       return { valid: false, reason: 'already_accepted' };
     }
 
@@ -235,9 +357,12 @@ export class InvitationService {
     return {
       valid: true,
       household_id: inv.household_id,
-      household_name: household?.name || 'Prasad Household',
+      household_name: household?.name || 'Shared Household',
       inviter_name: inviter?.name || 'Household Owner',
+      invited_name: inv.invited_name,
       role: inv.role,
+      max_uses: inv.max_uses ?? 1,
+      use_count: inv.use_count ?? 0,
       expires_at: inv.expires_at,
     };
   }
@@ -296,7 +421,7 @@ export class InvitationService {
       .first();
 
     const household = await db.households.get(inv.household_id);
-    const householdName = household?.name || 'Prasad Household';
+    const householdName = household?.name || 'Shared Household';
 
     if (existing) {
       return {
@@ -308,7 +433,10 @@ export class InvitationService {
       };
     }
 
-    if (inv.status !== 'pending') {
+    const maxUses = inv.max_uses ?? 1;
+    const currentUses = inv.use_count ?? 0;
+
+    if (inv.status !== 'pending' || currentUses >= maxUses) {
       return { success: false, error: 'This invitation has already been used.' };
     }
 
@@ -331,10 +459,14 @@ export class InvitationService {
       created_at: now,
     };
 
+    const nextUses = currentUses + 1;
+    const exhausted = nextUses >= maxUses;
+
     await db.transaction('rw', [db.household_members, db.household_invitations], async () => {
       await db.household_members.add(newMember);
       await db.household_invitations.update(inv.id, {
-        status: 'accepted',
+        status: exhausted ? 'accepted' : 'pending',
+        use_count: nextUses,
         accepted_at: now,
         accepted_by: userId,
       });

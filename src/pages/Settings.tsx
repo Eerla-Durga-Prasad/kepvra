@@ -105,58 +105,83 @@ export const Settings: React.FC<SettingsProps> = ({
       </div>
 
       <div className="space-y-6">
-        {/* Profile: Active Member Selection */}
+        {/* Profile: Active Member */}
         <div className="bg-white rounded-2xl border border-borderWarm p-4 sm:p-6 shadow-card space-y-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <UserCheck className="w-5 h-5 text-terracotta-500 shrink-0" />
             <h2 className="font-serif text-lg sm:text-xl font-medium text-ink-900 break-words min-w-0">
-              Active Member Profile
+              {isSupabaseConfigured ? 'Your Profile' : 'Active Member Profile'}
             </h2>
           </div>
-          <p className="text-xs sm:text-sm text-ink-600 font-normal break-words">
-            Select which household member is currently using this device. Updates to lists and meal plans will be attributed to this profile.
-          </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-2">
-            {members.map((m) => {
-              const isSelected = currentMember.id === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectMember(m);
-                    syncEngine.setCurrentUserId(m.user_id);
-                  }}
-                  className={`p-2.5 sm:p-3 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-2 min-w-0 w-full ${
-                    isSelected
-                      ? 'border-terracotta-500 bg-terracotta-50 shadow-subtle'
-                      : 'border-borderWarm bg-white hover:bg-cream-50'
-                  }`}
-                >
-                  {m.avatar_url ? (
-                    <img
-                      src={m.avatar_url}
-                      alt={m.name}
-                      className="w-10 h-10 rounded-full object-cover border border-borderWarm shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-cream-200 border border-borderWarm flex items-center justify-center font-serif text-xs font-semibold shrink-0">
-                      {m.initials}
-                    </div>
-                  )}
-                  <div className="w-full min-w-0 overflow-hidden">
-                    <span className="text-xs font-semibold text-ink-900 block truncate">
-                      {m.name}
-                    </span>
-                    <span className="text-[10px] text-ink-500 font-mono block">
-                      {m.role}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {isSupabaseConfigured ? (
+            <div className="p-3.5 rounded-xl border border-terracotta-200 bg-terracotta-50/50 flex items-center gap-3">
+              {currentMember.avatar_url ? (
+                <img
+                  src={currentMember.avatar_url}
+                  alt={currentMember.name}
+                  className="w-11 h-11 rounded-full object-cover border border-borderWarm shrink-0"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-full bg-cream-200 border border-borderWarm flex items-center justify-center font-serif text-sm font-semibold shrink-0">
+                  {currentMember.initials}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-ink-900 truncate">{currentMember.name}</p>
+                <p className="text-xs text-ink-500 font-mono">
+                  {currentMember.role} • Authenticated on this device
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="text-xs sm:text-sm text-ink-600 font-normal break-words">
+                Select which household member is currently using this device. Updates to lists and meal plans will be attributed to this profile.
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-2">
+                {members.map((m) => {
+                  const isSelected = currentMember.id === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectMember(m);
+                        syncEngine.setCurrentUserId(m.user_id);
+                      }}
+                      className={`p-2.5 sm:p-3 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-2 min-w-0 w-full ${
+                        isSelected
+                          ? 'border-terracotta-500 bg-terracotta-50 shadow-subtle'
+                          : 'border-borderWarm bg-white hover:bg-cream-50'
+                      }`}
+                    >
+                      {m.avatar_url ? (
+                        <img
+                          src={m.avatar_url}
+                          alt={m.name}
+                          className="w-10 h-10 rounded-full object-cover border border-borderWarm shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-cream-200 border border-borderWarm flex items-center justify-center font-serif text-xs font-semibold shrink-0">
+                          {m.initials}
+                        </div>
+                      )}
+                      <div className="w-full min-w-0 overflow-hidden">
+                        <span className="text-xs font-semibold text-ink-900 block truncate">
+                          {m.name}
+                        </span>
+                        <span className="text-[10px] text-ink-500 font-mono block">
+                          {m.role}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Sync: Cloud Synchronization */}

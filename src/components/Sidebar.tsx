@@ -12,6 +12,9 @@ import {
 import { cn } from '../lib/utils';
 import { HouseholdMember } from '../sync/types';
 import { KepvraLogo } from './KepvraLogo';
+import type { SyncEngineStatus } from '../sync/syncEngine';
+import type { RealtimeConnectionState } from '../sync/realtime';
+import { getTruthfulSyncDisplay } from '../sync/syncStatusHelper';
 
 export type NavTab = 'home' | 'groceries' | 'meals' | 'recipes' | 'household' | 'settings';
 
@@ -23,6 +26,11 @@ interface SidebarProps {
   onOpenSyncModal: () => void;
   isOnline: boolean;
   pendingCount: number;
+  syncStatus?: SyncEngineStatus;
+  realtimeState?: RealtimeConnectionState;
+  onlineUserIds?: Set<string>;
+  currentAuthUserId?: string;
+  isOwner?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -33,7 +41,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSyncModal,
   isOnline,
   pendingCount,
+  syncStatus,
+  realtimeState,
+  onlineUserIds,
+  currentAuthUserId,
+  isOwner = false,
 }) => {
+  const effectiveSyncStatus: SyncEngineStatus = syncStatus || {
+    isOnline,
+    isSimulatedOffline: false,
+    isSyncing: false,
+    pendingCount,
+    lastSyncedAt: null,
+    lastError: null,
+    conflictHistory: [],
+  };
+  const syncDisplay = getTruthfulSyncDisplay(effectiveSyncStatus, realtimeState);
   const navItems = [
     { id: 'home' as NavTab, label: 'Home', icon: Home },
     { id: 'groceries' as NavTab, label: 'Groceries', icon: ShoppingBag },
@@ -59,18 +82,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="group flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-500 shrink-0"
             title="Sync status & outbox"
           >
-            <span
-              className={cn(
-                'w-1.5 h-1.5 rounded-full shrink-0',
-                !isOnline
-                  ? 'bg-ink-400'
-                  : pendingCount > 0
-                  ? 'bg-terracotta-500 animate-pulse'
-                  : 'bg-botanical-600'
-              )}
-            />
+            <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', syncDisplay.dotClass)} />
             <span className="text-[11px] font-medium text-ink-700">
-              {!isOnline ? 'Offline' : pendingCount > 0 ? `${pendingCount} pending` : 'Synced'}
+              {syncDisplay.shortLabel}
             </span>
             <RefreshCw className="w-2.5 h-2.5 text-ink-400 group-hover:rotate-180 transition-transform duration-300" />
           </button>
@@ -118,47 +132,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Family Member avatars */}
-        <div className="space-y-2 mb-3.5">
-          {members.map((member) => (
-            <div
-              key={member.id}
-              className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-cream-200/40 transition-colors"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="relative">
-                  {member.avatar_url ? (
-                    <img
-                      src={member.avatar_url}
-                      alt={member.name}
-                      className="w-7 h-7 rounded-full object-cover border border-borderWarm"
-                    />
-                  ) : (
-                    <div className="w-7 h-7 rounded-full bg-cream-300 text-ink-700 flex items-center justify-center text-xs font-medium">
-                      {member.initials}
+        {members.length === 0 ? (
+          <p className="text-xs text-ink-400 px-2 py-2">
+            No household connected yet.
+          </p>
+        ) : (
+          <div className="space-y-2 mb-3.5">
+            {members.map((member) => {
+              const isMemberOnline = onlineUserIds ? onlineUserIds.has(member.user_id) : false;
+              const isSelf = Boolean(currentAuthUserId && member.user_id === currentAuthUserId);
+              return (
+                <div
+                  key={member.id}
+                  className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-cream-200/40 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="relative shrink-0">
+                      {member.avatar_url ? (
+                        <img
+                          src={member.avatar_url}
+                          alt={member.name}
+                          className="w-7 h-7 rounded-full object-cover border border-borderWarm"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-cream-300 text-ink-700 flex items-center justify-center text-xs font-medium">
+                          {member.initials}
+                        </div>
+                      )}
+                      {isMemberOnline && (
+                        <span
+                          title="Online"
+                          className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-botanical-500 border border-white"
+                        />
+                      )}
                     </div>
-                  )}
-                  <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-botanical-500 border border-white" />
+                    <span className="text-xs text-ink-800 font-normal truncate">
+                      {member.name}
+                      {isSelf ? ' (You)' : ''}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-ink-400 font-mono shrink-0">
+                    {member.role === 'Owner' ? 'Owner' : ''}
+                  </span>
                 </div>
-                <span className="text-xs text-ink-800 font-normal truncate">
-                  {member.name}
-                </span>
-              </div>
-              <span className="text-[10px] text-ink-400 font-mono">
-                {member.role === 'Owner' ? 'Owner' : ''}
-              </span>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
-        {/* + Invite member */}
-        <button
-          type="button"
-          onClick={onInviteMember}
-          className="w-full flex items-center gap-2 px-2 py-2 text-xs font-medium text-terracotta-600 hover:text-terracotta-700 hover:bg-terracotta-50 rounded-lg transition-colors cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>+ Invite member</span>
-        </button>
+        {/* + Invite member (Owner only) */}
+        {isOwner && (
+          <button
+            type="button"
+            onClick={onInviteMember}
+            className="w-full flex items-center gap-2 px-2 py-2 text-xs font-medium text-terracotta-600 hover:text-terracotta-700 hover:bg-terracotta-50 rounded-lg transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>+ Invite member</span>
+          </button>
+        )}
       </div>
     </aside>
   );

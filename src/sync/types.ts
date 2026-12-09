@@ -60,8 +60,11 @@ export interface HouseholdInvitation {
   inviter_id: string;
   token: string;
   token_hash: string;
+  invited_name?: string;
   role: 'Owner' | 'Member';
   status: InvitationStatus;
+  max_uses?: number;
+  use_count?: number;
   expires_at: string;
   created_at: string;
   accepted_at?: string;

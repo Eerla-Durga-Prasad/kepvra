@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { Household, HouseholdInvitation, HouseholdMember } from '../sync/types';
 import {
   extractOnlineUserIdsFromPresenceState,
@@ -110,6 +112,7 @@ vi.mock('../db/database', () => {
         },
       },
       household_invitations: {
+        get: async (id: string) => memoryStore.invitations.find((x) => x.id === id),
         put: async (inv: HouseholdInvitation) => {
           const idx = memoryStore.invitations.findIndex((x) => x.id === inv.id);
           if (idx >= 0) memoryStore.invitations[idx] = inv;
@@ -151,6 +154,7 @@ vi.mock('../db/database', () => {
 });
 
 import { InvitationService } from '../services/invitationService';
+import { HouseholdPage } from '../pages/Household';
 import { purgeDemoSeedData, SEED_MEMBERS, SEED_HOUSEHOLD, HOUSEHOLD_ID } from '../lib/seedData';
 
 describe('Real-Time Household, Presence & Invitation Security', () => {
@@ -171,14 +175,15 @@ describe('Real-Time Household, Presence & Invitation Security', () => {
     // Owner has 2 browser tabs open, Amma has 1 tab open, Nanna has closed all tabs (empty metas)
     const stateTwoTabs = extractOnlineUserIdsFromPresenceState({
       user_owner: [
-        { user_id: 'user_owner', session_id: 'tab_1' },
-        { user_id: 'user_owner', session_id: 'tab_2' },
+        { user_id: 'another_user', session_id: 'tab_1' },
+        { user_id: 'another_user', session_id: 'tab_2' },
       ],
       user_amma: [{ user_id: 'user_amma', session_id: 'mobile_1' }],
       user_nanna: [],
     });
 
     expect(stateTwoTabs.has('user_owner')).toBe(true);
+    expect(stateTwoTabs.has('another_user')).toBe(false);
     expect(stateTwoTabs.has('user_amma')).toBe(true);
     expect(stateTwoTabs.has('user_nanna')).toBe(false);
 
@@ -281,5 +286,35 @@ describe('Real-Time Household, Presence & Invitation Security', () => {
     await realtimeCoordinator.disconnect();
     expect(realtimeCoordinator.getOnlineUserIds().size).toBe(0);
     expect(realtimeCoordinator.isUserOnline('any_user')).toBe(false);
+  });
+
+  it('renders online members with the required blue indicator and Online label', () => {
+    const owner: HouseholdMember = {
+      id: 'member_owner',
+      household_id: 'household_1',
+      user_id: 'user_owner',
+      name: 'Owner',
+      role: 'Owner',
+      initials: 'OW',
+      created_at: new Date().toISOString(),
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(HouseholdPage, {
+        household: {
+          id: owner.household_id,
+          name: 'Home',
+          created_at: owner.created_at,
+        },
+        members: [owner],
+        currentMember: owner,
+        currentAuthUserId: owner.user_id,
+        onlineUserIds: new Set([owner.user_id]),
+        onOpenInviteModal: vi.fn(),
+      })
+    );
+
+    expect(html).toContain('bg-blue-500');
+    expect(html).toContain('Online');
   });
 });

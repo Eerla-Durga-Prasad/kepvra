@@ -2,7 +2,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { db } from '../db/database';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { syncEngine } from './syncEngine';
-import type { Household, HouseholdInvitation, HouseholdMember, Item, Meal } from './types';
+import type { Household, HouseholdMember, Item, Meal } from './types';
 
 export type RealtimeConnectionState =
   | 'disconnected'
@@ -16,31 +16,27 @@ export interface RealtimeHouseholdCallbacks {
   onMembersChanged?: () => void | Promise<void>;
   onMembershipRevoked?: () => void | Promise<void>;
   onHouseholdChanged?: (household: Household) => void | Promise<void>;
-  onInvitationsChanged?: () => void | Promise<void>;
   onItemsChanged?: () => void | Promise<void>;
   onMealsChanged?: () => void | Promise<void>;
 }
 
 type PresenceListener = (onlineUserIds: Set<string>) => void;
 type ConnectionStateListener = (state: RealtimeConnectionState) => void;
+type ConnectionErrorListener = (error: string | null) => void;
+
+const MAX_RECONNECT_ATTEMPTS = 5;
 
 /**
  * Pure helper to compute active online user IDs from Supabase Realtime Presence state.
- * Keeps a user online if at least one active tab/session exists, and marks them
- * offline as soon as all their Presence sessions leave or disconnect.
+ * Presence keys are the authenticated user IDs configured by the channel owner.
+ * Metadata is deliberately ignored so a client cannot report another user online.
  */
 export function extractOnlineUserIdsFromPresenceState(
   presenceState: Record<string, Array<Record<string, unknown>>>
 ): Set<string> {
   const online = new Set<string>();
   for (const [key, metas] of Object.entries(presenceState || {})) {
-    if (!Array.isArray(metas) || metas.length === 0) continue;
-    for (const meta of metas) {
-      const uid = typeof meta?.user_id === 'string' && meta.user_id ? meta.user_id : key;
-      if (uid) {
-        online.add(uid);
-      }
-    }
+    if (key && Array.isArray(metas) && metas.length > 0) online.add(key);
   }
   return online;
 }
@@ -52,10 +48,15 @@ class RealtimeCoordinator {
   private callbacks: RealtimeHouseholdCallbacks = {};
   private onlineUserIds: Set<string> = new Set();
   private connectionState: RealtimeConnectionState = 'disconnected';
+  private connectionError: string | null = null;
   private presenceListeners: Set<PresenceListener> = new Set();
   private stateListeners: Set<ConnectionStateListener> = new Set();
+  private errorListeners: Set<ConnectionErrorListener> = new Set();
   private isIntentionalDisconnect: boolean = false;
   private legacyInitialized: boolean = false;
+  private connectGeneration: number = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt: number = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -84,6 +85,13 @@ class RealtimeCoordinator {
     return this.connectionState;
   }
 
+  public getConnectionError(): string | null {
+    if (this.getConnectionState() === 'offline') {
+      return null;
+    }
+    return this.connectionError;
+  }
+
   public getOnlineUserIds(): Set<string> {
     return new Set(this.onlineUserIds);
   }
@@ -109,9 +117,23 @@ class RealtimeCoordinator {
     };
   }
 
+  public subscribeConnectionError(listener: ConnectionErrorListener): () => void {
+    this.errorListeners.add(listener);
+    listener(this.getConnectionError());
+    return () => {
+      this.errorListeners.delete(listener);
+    };
+  }
+
   private notifyPresence(): void {
     const snapshot = new Set(this.onlineUserIds);
     this.presenceListeners.forEach((cb) => cb(snapshot));
+  }
+
+  private setConnectionError(next: string | null): void {
+    this.connectionError = next;
+    const current = this.getConnectionError();
+    this.errorListeners.forEach((cb) => cb(current));
   }
 
   private setConnectionState(next: RealtimeConnectionState): void {
@@ -119,10 +141,48 @@ class RealtimeCoordinator {
     this.stateListeners.forEach((cb) => cb(this.getConnectionState()));
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(
+    householdId: string,
+    userId: string,
+    callbacks: RealtimeHouseholdCallbacks,
+    generation: number
+  ): void {
+    if (this.isIntentionalDisconnect || this.connectGeneration !== generation) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) return;
+
+    this.clearReconnectTimer();
+    const delayMs = Math.min(2000 * Math.pow(2, this.reconnectAttempt), 30000);
+    this.reconnectAttempt += 1;
+
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.isIntentionalDisconnect || this.connectGeneration !== generation) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void this.connectHousehold(householdId, userId, callbacks);
+    }, delayMs);
+  }
+
+  public async retryConnection(): Promise<void> {
+    if (!this.activeHouseholdId || !this.activeUserId) return;
+    this.reconnectAttempt = 0;
+    this.clearReconnectTimer();
+    await this.connectHousehold(this.activeHouseholdId, this.activeUserId, this.callbacks);
+  }
+
   private handleBrowserOffline(): void {
     // Immediately clear online users locally when network drops
+    this.clearReconnectTimer();
     this.onlineUserIds = new Set();
     this.notifyPresence();
+    this.setConnectionError(null);
     this.setConnectionState('offline');
   }
 
@@ -131,8 +191,11 @@ class RealtimeCoordinator {
       const hhId = this.activeHouseholdId;
       const uid = this.activeUserId;
       const cbs = this.callbacks;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+      this.setConnectionError(null);
       this.setConnectionState('reconnecting');
-      void this.disconnect().then(() => this.connectHousehold(hhId, uid, cbs));
+      void this.connectHousehold(hhId, uid, cbs);
     } else {
       this.stateListeners.forEach((cb) => cb(this.getConnectionState()));
     }
@@ -173,7 +236,13 @@ class RealtimeCoordinator {
       return;
     }
 
-    await this.disconnect();
+    const generation = ++this.connectGeneration;
+    this.clearReconnectTimer();
+    await this.teardownActiveChannel();
+
+    if (this.connectGeneration !== generation) {
+      return;
+    }
 
     this.isIntentionalDisconnect = false;
     this.activeHouseholdId = householdId;
@@ -182,11 +251,13 @@ class RealtimeCoordinator {
     this.notifyPresence();
 
     if (!isSupabaseConfigured || !supabase) {
+      this.setConnectionError(null);
       this.setConnectionState('disconnected');
       return;
     }
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.setConnectionError(null);
       this.setConnectionState('offline');
       return;
     }
@@ -195,6 +266,7 @@ class RealtimeCoordinator {
 
     const channel = supabase.channel(`household:${householdId}`, {
       config: {
+        private: true,
         presence: {
           key: userId,
         },
@@ -282,44 +354,6 @@ class RealtimeCoordinator {
         {
           event: '*',
           schema: 'public',
-          table: 'household_invitations',
-          filter: `household_id=eq.${householdId}`,
-        },
-        async (payload) => {
-          if (payload.eventType === 'DELETE') {
-            const oldId = (payload.old as Record<string, unknown>)?.id;
-            if (oldId) await db.household_invitations.delete(String(oldId));
-          } else {
-            const row = (payload.new || {}) as Record<string, unknown>;
-            if (row.id) {
-              const existing = await db.household_invitations.get(String(row.id));
-              const invite: HouseholdInvitation = {
-                id: String(row.id),
-                household_id: String(row.household_id || householdId),
-                inviter_id: String(row.inviter_id || ''),
-                token: existing?.token || '',
-                token_hash: String(row.token_hash || ''),
-                invited_name: row.invited_name ? String(row.invited_name) : undefined,
-                role: row.role === 'Owner' ? 'Owner' : 'Member',
-                status: (row.status as HouseholdInvitation['status']) || 'pending',
-                max_uses: typeof row.max_uses === 'number' ? row.max_uses : 1,
-                use_count: typeof row.use_count === 'number' ? row.use_count : 0,
-                expires_at: String(row.expires_at),
-                created_at: String(row.created_at),
-                accepted_at: row.accepted_at ? String(row.accepted_at) : undefined,
-                accepted_by: row.accepted_by ? String(row.accepted_by) : undefined,
-              };
-              await db.household_invitations.put(invite);
-            }
-          }
-          await this.callbacks.onInvitationsChanged?.();
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
           table: 'items',
           filter: `household_id=eq.${householdId}`,
         },
@@ -384,27 +418,40 @@ class RealtimeCoordinator {
         if (this.channel !== channel) return;
         this.syncPresenceFromChannel();
       })
-      .subscribe(async (status) => {
-        if (this.channel !== channel) return;
+      .subscribe(async (status, err) => {
+        if (this.channel !== channel || this.connectGeneration !== generation) return;
 
         if (status === 'SUBSCRIBED') {
+          this.reconnectAttempt = 0;
+          this.clearReconnectTimer();
+          this.setConnectionError(null);
           this.setConnectionState('connected');
           try {
             await channel.track({
-              user_id: userId,
               session_id: syncEngine.getClientId(),
               online_at: new Date().toISOString(),
             });
-          } catch (err) {
-            console.warn('Presence track failed:', err);
+          } catch (trackErr) {
+            console.warn('Presence track failed:', trackErr);
           }
           this.syncPresenceFromChannel();
         } else if (status === 'CHANNEL_ERROR') {
           this.onlineUserIds = new Set();
           this.notifyPresence();
-          this.setConnectionState(
-            typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error'
-          );
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            this.setConnectionError(null);
+            this.setConnectionState('offline');
+          } else {
+            const errMsg =
+              err instanceof Error && err.message
+                ? err.message
+                : typeof err === 'string' && err
+                ? err
+                : 'Realtime channel subscription failed.';
+            this.setConnectionError(errMsg);
+            this.setConnectionState('error');
+            this.scheduleReconnect(householdId, userId, callbacks, generation);
+          }
         } else if (status === 'TIMED_OUT') {
           this.onlineUserIds = new Set();
           this.notifyPresence();
@@ -417,6 +464,7 @@ class RealtimeCoordinator {
           this.onlineUserIds = new Set();
           this.notifyPresence();
           if (this.isIntentionalDisconnect) {
+            this.setConnectionError(null);
             this.setConnectionState('disconnected');
           } else {
             this.setConnectionState(
@@ -429,12 +477,10 @@ class RealtimeCoordinator {
       });
   }
 
-  public async disconnect(): Promise<void> {
+  private async teardownActiveChannel(): Promise<void> {
     this.isIntentionalDisconnect = true;
     const ch = this.channel;
     this.channel = null;
-    this.activeHouseholdId = null;
-    this.activeUserId = null;
     this.onlineUserIds = new Set();
     this.notifyPresence();
 
@@ -450,7 +496,16 @@ class RealtimeCoordinator {
         // Ignore channel removal errors during teardown
       }
     }
+  }
 
+  public async disconnect(): Promise<void> {
+    this.connectGeneration += 1;
+    this.reconnectAttempt = 0;
+    this.clearReconnectTimer();
+    this.activeHouseholdId = null;
+    this.activeUserId = null;
+    await this.teardownActiveChannel();
+    this.setConnectionError(null);
     this.setConnectionState('disconnected');
   }
 

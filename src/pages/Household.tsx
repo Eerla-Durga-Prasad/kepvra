@@ -18,7 +18,7 @@ import { EditProfileModal } from '../components/EditProfileModal';
 import { syncEngine, SyncEngineStatus } from '../sync/syncEngine';
 import type { RealtimeConnectionState } from '../sync/realtime';
 import { getTruthfulSyncDisplay } from '../sync/syncStatusHelper';
-import { invitationService, getAppBaseUrl } from '../services/invitationService';
+import { invitationService } from '../services/invitationService';
 import { cn } from '../lib/utils';
 
 interface HouseholdProps {
@@ -33,7 +33,10 @@ interface HouseholdProps {
   onOpenInviteModal: () => void;
   onUpdateMember?: (updated: HouseholdMember) => Promise<void> | void;
   onRemoveMember?: (memberId: string) => Promise<{ success: boolean; error?: string }>;
-  onRevokeInvitation?: (invitationId: string) => Promise<void> | void;
+  onRevokeInvitation?: (
+    invitationId: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  onInvitationCreated?: () => Promise<void> | void;
   onCreateHousehold?: (
     householdName: string,
     ownerName: string
@@ -54,6 +57,7 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
   onUpdateMember,
   onRemoveMember,
   onRevokeInvitation,
+  onInvitationCreated,
   onCreateHousehold,
   onJoinWithToken,
 }) => {
@@ -61,7 +65,9 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [revokingInvitationId, setRevokingInvitationId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [creatingInviteLink, setCreatingInviteLink] = useState(false);
 
   // Onboarding state when authenticated user belongs to no household yet
   const [newHouseholdName, setNewHouseholdName] = useState('');
@@ -87,42 +93,28 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
 
   const [inviteLink, setInviteLink] = useState<string>('');
 
-  React.useEffect(() => {
-    if (!isOwner || !householdId || !activeUserId) {
-      setInviteLink('');
-      return;
-    }
-    let isMounted = true;
-    invitationService
-      .getOrCreateActiveInviteLink(householdId, activeUserId)
-      .then((link) => {
-        if (isMounted) setInviteLink(link);
-      })
-      .catch(() => {
-        if (isMounted) setInviteLink(`${getAppBaseUrl()}/join`);
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [isOwner, householdId, activeUserId]);
-
   const handleCopyLink = async () => {
     if (!isOwner || !householdId || !activeUserId) return;
     let linkToCopy = inviteLink;
-    if (!linkToCopy) {
-      try {
+    setActionError(null);
+    setCreatingInviteLink(true);
+    try {
+      if (!linkToCopy) {
         linkToCopy = await invitationService.getOrCreateActiveInviteLink(
           householdId,
           activeUserId
         );
         setInviteLink(linkToCopy);
-      } catch {
-        linkToCopy = `${getAppBaseUrl()}/join`;
+        await onInvitationCreated?.();
       }
+      await navigator.clipboard.writeText(linkToCopy);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not create or copy the invitation link.');
+    } finally {
+      setCreatingInviteLink(false);
     }
-    await navigator.clipboard.writeText(linkToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   const buildWhatsAppShareUrl = (url: string) => {
@@ -163,6 +155,20 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
     }
   };
 
+  const handleRevokeInvitation = async (invitationId: string) => {
+    if (!onRevokeInvitation) return;
+    setRevokingInvitationId(invitationId);
+    setActionError(null);
+    try {
+      const result = await onRevokeInvitation(invitationId);
+      if (!result.success) setActionError(result.error || 'Could not revoke invitation.');
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not revoke invitation.');
+    } finally {
+      setRevokingInvitationId(null);
+    }
+  };
+
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onCreateHousehold || !newHouseholdName.trim()) return;
@@ -197,7 +203,9 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
     onJoinWithToken(token.trim());
   };
 
-  const pendingInvitations = invitations.filter((inv) => inv.status === 'pending');
+  const pendingInvitations = invitations.filter(
+    (inv) => inv.status === 'pending' && inv.expires_at > new Date().toISOString()
+  );
 
   // Empty state when user does not belong to any household yet
   if (members.length === 0) {
@@ -423,7 +431,8 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                       {isOnline && (
                         <span
                           title="Online"
-                          className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-botanical-500 border-2 border-white"
+                          aria-label="Online"
+                          className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-blue-500 border-2 border-white"
                         />
                       )}
                     </div>
@@ -447,7 +456,7 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                         <span
                           className={cn(
                             'text-[11px] font-medium',
-                            isOnline ? 'text-botanical-700' : 'text-ink-400'
+                            isOnline ? 'text-blue-700' : 'text-ink-400'
                           )}
                         >
                           • {isOnline ? 'Online' : 'Offline'}
@@ -509,7 +518,8 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                     {isOnline && (
                       <span
                         title="Online"
-                        className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#34A853] border-2 border-white"
+                        aria-label="Online"
+                        className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-blue-500 border-2 border-white"
                       />
                     )}
                   </div>
@@ -526,7 +536,7 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                       )}
                     </div>
                     <p className="text-xs text-ink-500 leading-normal mt-0.5 break-words">
-                      <span className={isOnline ? 'text-botanical-700 font-medium' : 'text-ink-400'}>
+                      <span className={isOnline ? 'text-blue-700 font-medium' : 'text-ink-400'}>
                         {isOnline ? 'Online' : 'Offline'}
                       </span>
                       {' • '}
@@ -599,9 +609,15 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="w-full py-3 bg-terracotta-500 hover:bg-terracotta-600 active:bg-terracotta-700 text-white rounded-xl text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-subtle"
+                disabled={creatingInviteLink}
+                className="w-full py-3 bg-terracotta-500 hover:bg-terracotta-600 active:bg-terracotta-700 disabled:opacity-60 text-white rounded-xl text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-subtle"
               >
-                {copied ? (
+                {creatingInviteLink ? (
+                  <>
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                    <span>Generating Invite Link...</span>
+                  </>
+                ) : copied ? (
                   <>
                     <Check className="w-4 h-4 shrink-0" />
                     <span>Link Copied!</span>
@@ -609,7 +625,7 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                 ) : (
                   <>
                     <Copy className="w-4 h-4 shrink-0" />
-                    <span>Copy invite link</span>
+                    <span>{inviteLink ? 'Copy invite link' : 'Generate Invite Link'}</span>
                   </>
                 )}
               </button>
@@ -637,9 +653,15 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="w-full md:w-auto shrink-0 whitespace-nowrap px-5 py-2.5 bg-terracotta-500 hover:bg-terracotta-600 text-white rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-subtle"
+                disabled={creatingInviteLink}
+                className="w-full md:w-auto shrink-0 whitespace-nowrap px-5 py-2.5 bg-terracotta-500 hover:bg-terracotta-600 disabled:opacity-60 text-white rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-subtle"
               >
-                {copied ? (
+                {creatingInviteLink ? (
+                  <>
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                    <span>Generating...</span>
+                  </>
+                ) : copied ? (
                   <>
                     <Check className="w-4 h-4 shrink-0" />
                     <span>Link Copied!</span>
@@ -647,7 +669,7 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                 ) : (
                   <>
                     <Copy className="w-4 h-4 shrink-0" />
-                    <span>Copy Invite Link</span>
+                    <span>{inviteLink ? 'Copy Invite Link' : 'Generate Invite Link'}</span>
                   </>
                 )}
               </button>
@@ -687,8 +709,9 @@ export const HouseholdPage: React.FC<HouseholdProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => onRevokeInvitation(inv.id)}
-                      className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                      onClick={() => void handleRevokeInvitation(inv.id)}
+                      disabled={revokingInvitationId === inv.id}
+                      className="min-h-9 px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
                     >
                       <Ban className="w-3.5 h-3.5" />
                       <span>Revoke</span>

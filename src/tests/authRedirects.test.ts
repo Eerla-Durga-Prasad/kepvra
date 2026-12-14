@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   signUpWithEmailPassword,
   resendConfirmationEmail,
@@ -6,6 +6,10 @@ import {
   getAppBaseUrl,
 } from '../lib/auth';
 import { supabase } from '../lib/supabase';
+import {
+  PENDING_INVITE_STORAGE_KEY,
+  persistPendingInviteFromRedirect,
+} from '../services/invitationService';
 
 vi.mock('../lib/supabase', () => ({
   isSupabaseConfigured: true,
@@ -27,6 +31,28 @@ vi.mock('../lib/supabase', () => ({
 describe('Auth Redirect URLs & Flow Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('preserves an invite token carried in an email verification redirect', () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('window', {
+      location: { origin: 'https://kept.example' },
+      sessionStorage: {
+        setItem: (key: string, value: string) => stored.set(key, value),
+      },
+    });
+
+    expect(persistPendingInviteFromRedirect('/join?token=secure-invite-token')).toBe(
+      'secure-invite-token'
+    );
+    expect(stored.get(PENDING_INVITE_STORAGE_KEY)).toBe('secure-invite-token');
+    expect(
+      persistPendingInviteFromRedirect('https://untrusted.example/join?token=other-token')
+    ).toBeNull();
   });
 
   describe('Redirect URL Configuration', () => {
@@ -84,6 +110,41 @@ describe('Auth Redirect URLs & Flow Tests', () => {
           redirectTo: `${getAppBaseUrl()}/reset-password`,
         })
       );
+    });
+
+    it('uses current localhost or Vercel Preview origin for signup invite redirects', async () => {
+      const origins = ['http://localhost:5173', 'https://kept-git-preview-team.vercel.app'];
+
+      for (const origin of origins) {
+        const stored = new Map<string, string>([
+          [PENDING_INVITE_STORAGE_KEY, 'raw-stage-token-123'],
+        ]);
+        vi.stubGlobal('window', {
+          location: { origin },
+          sessionStorage: {
+            getItem: (key: string) => stored.get(key) ?? null,
+          },
+        });
+        vi.mocked(supabase!.auth.signUp).mockResolvedValueOnce({
+          data: {
+            user: { id: 'u2', email: 'member@example.com', identities: [{ id: '2' }] } as any,
+            session: null,
+          },
+          error: null,
+        });
+
+        await signUpWithEmailPassword('member@example.com', 'strongpassword123', 'Member');
+
+        expect(supabase?.auth.signUp).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            options: expect.objectContaining({
+              emailRedirectTo: `${origin}/auth/callback?redirect=${encodeURIComponent(
+                '/join?token=raw-stage-token-123'
+              )}`,
+            }),
+          })
+        );
+      }
     });
   });
 });

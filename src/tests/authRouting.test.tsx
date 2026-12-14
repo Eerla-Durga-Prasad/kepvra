@@ -19,7 +19,12 @@ vi.mock('../lib/supabase', () => ({
   },
 }));
 
-import { App, resolveAuthViewFromPath, AUTH_ONLY_PATHS } from '../App';
+import {
+  App,
+  resolveAuthViewFromPath,
+  AUTH_ONLY_PATHS,
+  normalizeUrlAfterAuth,
+} from '../App';
 import { AuthFlow } from '../components/AuthFlow';
 
 describe('Authentication Routing & Login Gate', () => {
@@ -57,5 +62,22 @@ describe('Authentication Routing & Login Gate', () => {
     expect(resolveAuthViewFromPath('/register')).toBe('signup');
     expect(AUTH_ONLY_PATHS.has('login')).toBe(true);
     expect(AUTH_ONLY_PATHS.has('signup')).toBe(true);
+  });
+
+  it('preserves pending invite token in URL when normalizing auth callback params', () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal('window', {
+      location: {
+        pathname: '/join',
+        search: '?token=raw-invite-abc&code=pkce-code-123&state=xyz',
+        hash: '',
+      },
+      history: { replaceState },
+    });
+
+    normalizeUrlAfterAuth();
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/join?token=raw-invite-abc');
+    vi.unstubAllGlobals();
   });
 });

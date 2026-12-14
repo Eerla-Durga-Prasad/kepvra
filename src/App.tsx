@@ -17,7 +17,11 @@ import { syncEngine, SyncEngineStatus } from './sync/syncEngine';
 import { realtimeCoordinator, type RealtimeConnectionState } from './sync/realtime';
 import { initializeDatabaseSeed } from './lib/seedData';
 import { householdService, clearLocalHouseholdCache, extractInitials } from './services/householdService';
-import { invitationService } from './services/invitationService';
+import {
+  invitationService,
+  PENDING_INVITE_STORAGE_KEY,
+  persistPendingInviteFromRedirect,
+} from './services/invitationService';
 import { enqueueOutboxOperation, generateUUID } from './sync/outbox';
 import { applyLocalItemUpdate } from './sync/conflictResolver';
 import { detectGroceryCategory } from './lib/groceryCategorizer';
@@ -62,7 +66,15 @@ export function normalizeUrlAfterAuth(): void {
   if (AUTH_ONLY_PATHS.has(trimmedPath)) {
     window.history.replaceState(null, '', '/');
   } else if (window.location.hash.includes('access_token=') || window.location.search.includes('code=')) {
-    window.history.replaceState(null, '', window.location.pathname);
+    const cleanParams = new URLSearchParams(window.location.search);
+    ['code', 'state', 'type', 'error', 'error_code', 'error_description'].forEach((param) =>
+      cleanParams.delete(param)
+    );
+    const cleanQuery = cleanParams.toString();
+    const cleanUrl = cleanQuery
+      ? `${window.location.pathname}?${cleanQuery}`
+      : window.location.pathname;
+    window.history.replaceState(null, '', cleanUrl);
   }
 }
 
@@ -115,6 +127,9 @@ export const App: React.FC = () => {
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const [realtimeState, setRealtimeState] = useState<RealtimeConnectionState>(
     realtimeCoordinator.getConnectionState()
+  );
+  const [realtimeError, setRealtimeError] = useState<string | null>(
+    realtimeCoordinator.getConnectionError()
   );
 
   // Auth state
@@ -191,7 +206,7 @@ export const App: React.FC = () => {
     const fromUrl = getInviteTokenFromLocation();
     if (fromUrl) {
       try {
-        window.sessionStorage.setItem('kepvra_pending_invite_token', fromUrl);
+        window.sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, fromUrl);
       } catch {
         // Ignore storage failures
       }
@@ -207,17 +222,10 @@ export const App: React.FC = () => {
     if (typeof window !== 'undefined') {
       const searchParams = new URLSearchParams(window.location.search);
       const redirectParam = searchParams.get('redirect');
-      if (redirectParam && redirectParam.includes('token=')) {
-        try {
-          const parsed = new URL(redirectParam, window.location.origin);
-          const tokenFromRedirect = parsed.searchParams.get('token');
-          if (tokenFromRedirect) return tokenFromRedirect.trim();
-        } catch {
-          // Ignore malformed redirect
-        }
-      }
+      const redirectToken = persistPendingInviteFromRedirect(redirectParam);
+      if (redirectToken) return redirectToken;
       try {
-        const stored = window.sessionStorage.getItem('kepvra_pending_invite_token');
+        const stored = window.sessionStorage.getItem(PENDING_INVITE_STORAGE_KEY);
         if (stored) return stored.trim();
       } catch {
         // Ignore storage failures
@@ -329,6 +337,11 @@ export const App: React.FC = () => {
 
               // Clean tokens or auth-only route paths from URL once authenticated
               normalizeUrlAfterAuth();
+
+              const pendingInvite = restorePendingInviteIfAny();
+              if (pendingInvite) {
+                setInviteToken((prev) => prev ?? pendingInvite);
+              }
             }
           }
         }
@@ -383,6 +396,11 @@ export const App: React.FC = () => {
           syncEngine.setCurrentUserId(user.id);
 
           normalizeUrlAfterAuth();
+
+          const pendingInvite = restorePendingInviteIfAny();
+          if (pendingInvite) {
+            setInviteToken((prev) => prev ?? pendingInvite);
+          }
         }
         return;
       }
@@ -460,7 +478,15 @@ export const App: React.FC = () => {
         setCurrentMember(snap.activeMember);
         setItems(snap.items);
         setMeals(snap.meals);
-        syncEngine.refreshStatus();
+        const [pendingCnt, failedCnt] = await Promise.all([
+          syncEngine.getPendingCount(),
+          syncEngine.getFailedCount(),
+        ]);
+        if ((pendingCnt > 0 || failedCnt > 0) && syncEngine.isEffectivelyOnline()) {
+          void syncEngine.flushOutbox();
+        } else {
+          syncEngine.refreshStatus();
+        }
         return;
       }
 
@@ -485,7 +511,15 @@ export const App: React.FC = () => {
         setCurrentMember(snap.activeMember);
         setItems(snap.items);
         setMeals(snap.meals);
-        syncEngine.refreshStatus();
+        const [pendingCnt, failedCnt] = await Promise.all([
+          syncEngine.getPendingCount(),
+          syncEngine.getFailedCount(),
+        ]);
+        if ((pendingCnt > 0 || failedCnt > 0) && syncEngine.isEffectivelyOnline()) {
+          void syncEngine.flushOutbox();
+        } else {
+          syncEngine.refreshStatus();
+        }
         return;
       }
 
@@ -528,6 +562,7 @@ export const App: React.FC = () => {
     let unsubscribeSync: (() => void) | undefined;
     let unsubscribePresence: (() => void) | undefined;
     let unsubscribeRealtimeState: (() => void) | undefined;
+    let unsubscribeRealtimeError: (() => void) | undefined;
 
     const setup = async () => {
       try {
@@ -544,6 +579,9 @@ export const App: React.FC = () => {
         unsubscribeRealtimeState = realtimeCoordinator.subscribeConnectionState((state) => {
           setRealtimeState(state);
         });
+        unsubscribeRealtimeError = realtimeCoordinator.subscribeConnectionError((err) => {
+          setRealtimeError(err);
+        });
       } finally {
         setIsDataReady(true);
       }
@@ -555,6 +593,7 @@ export const App: React.FC = () => {
       if (unsubscribeSync) unsubscribeSync();
       if (unsubscribePresence) unsubscribePresence();
       if (unsubscribeRealtimeState) unsubscribeRealtimeState();
+      if (unsubscribeRealtimeError) unsubscribeRealtimeError();
     };
   }, [refreshAllData]);
 
@@ -596,13 +635,6 @@ export const App: React.FC = () => {
       },
       onHouseholdChanged: async (updated) => {
         setHousehold(updated);
-      },
-      onInvitationsChanged: async () => {
-        const latestInvites = await db.household_invitations
-          .where('household_id')
-          .equals(activeHouseholdIdForRealtime)
-          .toArray();
-        setInvitations(latestInvites);
       },
       onItemsChanged: async () => {
         const latestItems = await db.items
@@ -1010,11 +1042,19 @@ export const App: React.FC = () => {
   };
 
   const handleRevokeInvitation = async (invitationId: string) => {
-    const res = await invitationService.revokeInvitation(invitationId);
-    if (res.success) {
-      setInvitations((prev) =>
-        prev.map((inv) => (inv.id === invitationId ? { ...inv, status: 'revoked' } : inv))
-      );
+    try {
+      const res = await invitationService.revokeInvitation(invitationId);
+      if (res.success) {
+        setInvitations((prev) =>
+          prev.map((inv) => (inv.id === invitationId ? { ...inv, status: 'revoked' } : inv))
+        );
+      }
+      return res;
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Could not revoke invitation.',
+      };
     }
   };
 
@@ -1120,8 +1160,15 @@ export const App: React.FC = () => {
           setCurrentTab('household');
         }}
         onCancel={() => {
-          if (typeof window !== 'undefined' && window.history?.replaceState) {
-            window.history.replaceState({}, '', '/household');
+          if (typeof window !== 'undefined') {
+            try {
+              window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+            } catch {
+              // Ignore storage failures
+            }
+            if (window.history?.replaceState) {
+              window.history.replaceState({}, '', '/household');
+            }
           }
           setInviteToken(null);
           setCurrentTab('household');
@@ -1254,6 +1301,7 @@ export const App: React.FC = () => {
               onUpdateMember={handleUpdateHouseholdMember}
               onRemoveMember={handleRemoveHouseholdMember}
               onRevokeInvitation={handleRevokeInvitation}
+              onInvitationCreated={refreshInvitationsList}
               onCreateHousehold={handleCreateHousehold}
               onJoinWithToken={(token) => setInviteToken(token)}
             />
@@ -1293,6 +1341,8 @@ export const App: React.FC = () => {
         isOpen={isSyncModalOpen}
         onClose={() => setIsSyncModalOpen(false)}
         syncStatus={syncStatus}
+        realtimeState={realtimeState}
+        realtimeError={realtimeError}
         items={items}
       />
 

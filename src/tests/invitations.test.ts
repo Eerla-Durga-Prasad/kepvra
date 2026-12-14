@@ -170,13 +170,14 @@ describe('Household Invitation System', () => {
       expect(invitation.inviteUrl).toContain(`/join?token=${invitation.token}`);
       expect(new Date(invitation.expiresAt).getTime()).toBeGreaterThan(Date.now());
 
-      // Verify stored record in Dexie
+      // Verify stored record in Dexie contains safe metadata only (no token or token_hash)
       const stored = await db.household_invitations.get(invitation.id);
       expect(stored).toBeDefined();
       expect(stored?.status).toBe('pending');
       expect(stored?.role).toBe('Member');
       expect(stored?.household_id).toBe(testHouseholdId);
-      expect(stored?.token_hash).toBeDefined();
+      expect(stored?.token_hash).toBe('');
+      expect(stored?.token).toBe('');
     });
 
     it('reuses active pending link or generates fresh link', async () => {
@@ -322,6 +323,35 @@ describe('Household Invitation System', () => {
       });
       expect(res2.success).toBe(false);
       expect(res2.error).toContain('already been used');
+    });
+
+    it('rejects a raw SHA-256 hash when submitted instead of the raw invitation token', async () => {
+      const created = await invitationService.createInvitation({
+        householdId: testHouseholdId,
+        inviterId: testInviterId,
+        role: 'Member',
+      });
+
+      const unpepperedSha256 = await hashToken(created.token);
+      const info = await invitationService.getInvitationInfo(unpepperedSha256);
+      expect(info.valid).toBe(false);
+
+      const accept = await invitationService.acceptInvitation({
+        token: unpepperedSha256,
+        userId: 'usr_attacker',
+        memberName: 'Attacker',
+      });
+      expect(accept.success).toBe(false);
+    });
+
+    it('rejects non-Member role invitation creation in client service', async () => {
+      await expect(
+        invitationService.createInvitation({
+          householdId: testHouseholdId,
+          inviterId: testInviterId,
+          role: 'Owner' as unknown as 'Member',
+        })
+      ).rejects.toThrow(/Member role/i);
     });
   });
 });

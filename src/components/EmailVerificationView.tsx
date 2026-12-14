@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, AlertCircle, RefreshCw, ArrowRight, Mail } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { KeptAuthUser, resendConfirmationEmail } from '../lib/auth';
+import { persistPendingInviteFromRedirect } from '../services/invitationService';
 import { KepvraLogo } from './KepvraLogo';
 
 export interface EmailVerificationViewProps {
@@ -37,6 +38,7 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
 
       // 1. Inspect search params and hash params
       const searchParams = new URLSearchParams(window.location.search);
+      const pendingInvite = persistPendingInviteFromRedirect(searchParams.get('redirect'));
       const hashString = window.location.hash.startsWith('#')
         ? window.location.hash.slice(1)
         : window.location.hash;
@@ -89,7 +91,10 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
 
             // Clean URL query and hash
             if (typeof window !== 'undefined' && window.history?.replaceState) {
-              window.history.replaceState(null, '', '/');
+              const callbackUrl = pendingInvite
+                ? `${window.location.pathname}?redirect=${encodeURIComponent(`/join?token=${pendingInvite}`)}`
+                : '/';
+              window.history.replaceState(null, '', callbackUrl);
             }
 
             if (!isMounted) return;
@@ -127,7 +132,10 @@ export const EmailVerificationView: React.FC<EmailVerificationViewProps> = ({
 
           // Clean URL tokens
           if (typeof window !== 'undefined' && window.history?.replaceState) {
-            window.history.replaceState(null, '', '/');
+            const callbackUrl = pendingInvite
+              ? `${window.location.pathname}?redirect=${encodeURIComponent(`/join?token=${pendingInvite}`)}`
+              : '/';
+            window.history.replaceState(null, '', callbackUrl);
           }
 
           if (!isMounted) return;

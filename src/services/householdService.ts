@@ -2,6 +2,7 @@ import { db } from '../db/database';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { DEMO_MEMBER_IDS, HOUSEHOLD_ID } from '../lib/seedData';
 import { resolveItemConflict } from '../sync/conflictResolver';
+import { normalizeInvitationMetadataRows } from './invitationService';
 import type {
   GroceryList,
   Household,
@@ -200,11 +201,11 @@ export class HouseholdService {
         supabase.from('lists').select('*').eq('household_id', householdId),
         supabase.from('items').select('*').eq('household_id', householdId),
         supabase.from('meals').select('*').eq('household_id', householdId),
-        supabase
-          .from('household_invitations')
-          .select('*')
-          .eq('household_id', householdId)
-          .order('created_at', { ascending: false }),
+        myMembership.role === 'Owner'
+          ? supabase.rpc('get_household_invitations', {
+              p_household_id: householdId,
+            })
+          : Promise.resolve({ data: [] as Record<string, unknown>[], error: null }),
       ]);
 
       if (membersRes.error) {
@@ -261,22 +262,7 @@ export class HouseholdService {
           typeof row.calories_per_serving === 'number' ? row.calories_per_serving : undefined,
       }));
 
-      const invitations: HouseholdInvitation[] = (invitesRes.data || []).map((row) => ({
-        id: String(row.id),
-        household_id: String(row.household_id),
-        inviter_id: String(row.inviter_id),
-        token: '',
-        token_hash: String(row.token_hash || ''),
-        invited_name: row.invited_name ? String(row.invited_name) : undefined,
-        role: row.role === 'Owner' ? 'Owner' : 'Member',
-        status: (row.status as HouseholdInvitation['status']) || 'pending',
-        max_uses: typeof row.max_uses === 'number' ? row.max_uses : 1,
-        use_count: typeof row.use_count === 'number' ? row.use_count : 0,
-        expires_at: String(row.expires_at),
-        created_at: String(row.created_at),
-        accepted_at: row.accepted_at ? String(row.accepted_at) : undefined,
-        accepted_by: row.accepted_by ? String(row.accepted_by) : undefined,
-      }));
+      const invitations: HouseholdInvitation[] = normalizeInvitationMetadataRows(invitesRes.data);
 
       // Preserve any locally created or modified items/meals still waiting in the outbox
       const pendingOps = await db.outbox_operations

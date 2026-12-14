@@ -1,0 +1,116 @@
+warning: in the working copy of 'package-lock.json', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/package-lock.json b/package-lock.json[m
+[1mindex 1ac4252..bab0551 100644[m
+[1m--- a/package-lock.json[m
+[1m+++ b/package-lock.json[m
+[36m@@ -8,7 +8,6 @@[m
+       "name": "kept",[m
+       "version": "1.0.0",[m
+       "dependencies": {[m
+[31m-        "@supabase/server": "^1.9.2",[m
+         "@supabase/supabase-js": "^2.49.1",[m
+         "canvas-confetti": "^1.9.4",[m
+         "clsx": "^2.1.1",[m
+[36m@@ -2718,32 +2717,6 @@[m
+         "node": ">=22.0.0"[m
+       }[m
+     },[m
+[31m-    "node_modules/@supabase/middleware": {[m
+[31m-      "version": "1.0.0",[m
+[31m-      "resolved": "https://registry.npmjs.org/@supabase/middleware/-/middleware-1.0.0.tgz",[m
+[31m-      "integrity": "sha512-ecA+z/o5E9sB+quuupGt8d7QjrnD4BBwZr+Qthm0uj6CtL/+yvAUTDlknhGuTbUidvx5CxBHJ1R3H96UjDpgyg==",[m
+[31m-      "license": "MIT",[m
+[31m-      "dependencies": {[m
+[31m-        "std-env": "^4.2.0"[m
+[31m-      },[m
+[31m-      "engines": {[m
+[31m-        "node": ">=22"[m
+[31m-      },[m
+[31m-      "peerDependencies": {[m
+[31m-        "typescript": ">=5.4"[m
+[31m-      },[m
+[31m-      "peerDependenciesMeta": {[m
+[31m-        "typescript": {[m
+[31m-          "optional": true[m
+[31m-        }[m
+[31m-      }[m
+[31m-    },[m
+[31m-    "node_modules/@supabase/middleware/node_modules/std-env": {[m
+[31m-      "version": "4.3.0",[m
+[31m-      "resolved": "https://registry.npmjs.org/std-env/-/std-env-4.3.0.tgz",[m
+[31m-      "integrity": "sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==",[m
+[31m-      "license": "MIT"[m
+[31m-    },[m
+     "node_modules/@supabase/phoenix": {[m
+       "version": "0.4.5",[m
+       "resolved": "https://registry.npmjs.org/@supabase/phoenix/-/phoenix-0.4.5.tgz",[m
+[36m@@ -2775,44 +2748,6 @@[m
+         "node": ">=22.0.0"[m
+       }[m
+     },[m
+[31m-    "node_modules/@supabase/server": {[m
+[31m-      "version": "1.9.2",[m
+[31m-      "resolved": "https://registry.npmjs.org/@supabase/server/-/server-1.9.2.tgz",[m
+[31m-      "integrity": "sha512-zkvU157ivZ268Ffs+2aEaYvavfchZ8IiB/Rt5tW4JTfew2JeX0TN46Do3XD5U8ganGhfAJr3BUsMHswY56+iLA==",[m
+[31m-      "license": "MIT",[m
+[31m-      "dependencies": {[m
+[31m-        "@supabase/middleware": "^1.0.0",[m
+[31m-        "jose": "^6.2.0"[m
+[31m-      },[m
+[31m-      "engines": {[m
+[31m-        "node": ">=22"[m
+[31m-      },[m
+[31m-      "peerDependencies": {[m
+[31m-        "@nestjs/common": "^10.0.0 || ^11.0.0",[m
+[31m-        "@supabase/supabase-js": "^2.0.0",[m
+[31m-        "elysia": "^1.4.0",[m
+[31m-        "h3": "^2.0.0",[m
+[31m-        "hono": "^4.0.0",[m
+[31m-        "pg": "^8.0.0"[m
+[31m-      },[m
+[31m-      "peerDependenciesMeta": {[m
+[31m-        "@nestjs/common": {[m
+[31m-          "optional": true[m
+[31m-        },[m
+[31m-        "elysia": {[m
+[31m-          "optional": true[m
+[31m-        },[m
+[31m-        "h3": {[m
+[31m-          "optional": true[m
+[31m-        },[m
+[31m-        "hono": {[m
+[31m-          "optional": true[m
+[31m-        },[m
+[31m-        "pg": {[m
+[31m-          "optional": true[m
+[31m-        }[m
+[31m-      }[m
+[31m-    },[m
+     "node_modules/@supabase/storage-js": {[m
+       "version": "2.117.2",[m
+       "resolved": "https://registry.npmjs.org/@supabase/storage-js/-/storage-js-2.117.2.tgz",[m
+[36m@@ -5197,15 +5132,6 @@[m
+         "jiti": "bin/jiti.js"[m
+       }[m
+     },[m
+[31m-    "node_modules/jose": {[m
+[31m-      "version": "6.2.16",[m
+[31m-      "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.16.tgz",[m
+[31m-      "integrity": "sha512-4LSJpbuBuPdGrONCdZUy0xnxtLf8eEz+EY0SMXdHQEBU7bgUHDVblU/JAjryv3wID9/LK7/YuwFwq+AQNfMscQ==",[m
+[31m-      "license": "MIT",[m
+[31m-      "funding": {[m
+[31m-        "url": "https://github.com/sponsors/panva"[m
+[31m-      }[m
+[31m-    },[m
+     "node_modules/js-tokens": {[m
+       "version": "4.0.0",[m
+       "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",[m
+[36m@@ -6947,7 +6873,7 @@[m
+       "version": "5.9.3",[m
+       "resolved": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",[m
+       "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",[m
+[31m-      "devOptional": true,[m
+[32m+[m[32m      "dev": true,[m
+       "license": "Apache-2.0",[m
+       "bin": {[m
+         "tsc": "bin/tsc",[m

@@ -94,7 +94,7 @@ export const Home: React.FC<HomeProps> = ({
   return (
     <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 pt-5 sm:pt-7 lg:py-8 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] md:pb-8 animate-fadeIn overflow-x-hidden box-border">
       {/* Mobile & Desktop Brand & Profile Header */}
-      <div className="flex items-center justify-between gap-3 pb-4 sm:pb-6 mb-5 sm:mb-7 border-b border-borderWarm min-w-0">
+      <div className="flex items-center justify-between gap-2.5 sm:gap-4 pb-4 sm:pb-6 mb-5 sm:mb-7 border-b border-borderWarm min-w-0">
         <div className="min-w-0 shrink-0">
           <KepvraLogo variant="compact" className="md:hidden" />
           <KepvraLogo variant="full" className="hidden md:flex max-w-[136px]" />
@@ -106,7 +106,7 @@ export const Home: React.FC<HomeProps> = ({
           <button
             type="button"
             onClick={onOpenSyncModal}
-            className="group flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-700 shadow-subtle cursor-pointer select-none max-w-[148px] sm:max-w-none"
+            className="group flex items-center gap-1.5 text-xs px-2.5 py-1.5 min-h-[34px] rounded-full border border-borderWarm bg-white hover:border-borderWarm-dark transition-all text-ink-700 shadow-subtle cursor-pointer select-none max-w-[144px] sm:max-w-none"
             title="Sync status & outbox"
           >
             <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', syncDisplay.dotClass)} />
@@ -151,37 +151,37 @@ export const Home: React.FC<HomeProps> = ({
 
       {/* Greeting section */}
       <div className="mb-6 sm:mb-8">
-        <h1 className="font-serif text-[26px] sm:text-4xl lg:text-[44px] font-medium tracking-tight text-ink-900 leading-[1.15] break-words">
+        <h1 className="font-serif text-[26px] sm:text-3xl lg:text-[42px] font-medium tracking-tight text-ink-900 leading-[1.15] break-words">
           {getGreeting()}, {currentMember.name}
         </h1>
-        <p className="font-serif italic text-sm sm:text-lg text-ink-600 mt-1.5 sm:mt-2 font-normal">
+        <p className="font-serif italic text-sm sm:text-base lg:text-lg text-ink-600 mt-1.5 sm:mt-2 font-normal">
           Simplify Home. Organize Life.
         </p>
       </div>
 
       {/* Primary Feature Shortcut Cards:
-          - Mobile (<640px) & compact Sidebar Tablet (768-1023px): Full-width balanced horizontal cards (no clipping/cramping)
-          - Wide Mobile / Landscape (640-767px) & Desktop (1024px+): Balanced 3-column card row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4 md:gap-3.5 lg:gap-5 mb-6 sm:mb-9">
+          - Mobile (360-767px) & compact Sidebar Tablet (768-1023px): Full-width horizontal cards (zero clipping/cramping)
+          - Desktop (1024px+): Balanced 3-column equal-height card row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-3.5 lg:gap-5 mb-6 sm:mb-8 lg:mb-9">
         {/* Groceries Card */}
         <button
           type="button"
           onClick={() => onNavigate('groceries')}
-          className="group w-full min-w-0 bg-white rounded-2xl border border-borderWarm p-4 sm:p-5 md:p-4 lg:p-6 shadow-card hover:shadow-subtle hover:border-terracotta-300 transition-all text-left flex flex-row sm:flex-col md:flex-row lg:flex-col items-center sm:items-start md:items-center lg:items-start justify-between gap-3.5 sm:gap-5 md:gap-4 lg:gap-6 sm:min-h-[160px] md:min-h-0 lg:min-h-[176px] cursor-pointer"
+          className="group w-full min-w-0 bg-white rounded-2xl border border-borderWarm p-4 sm:px-5 sm:py-4 lg:p-6 shadow-card hover:shadow-subtle hover:border-terracotta-300 transition-all text-left flex flex-row lg:flex-col items-center lg:items-start justify-between gap-3.5 lg:gap-6 lg:h-full lg:min-h-[176px] cursor-pointer"
         >
           <div className="w-10 h-10 rounded-xl bg-terracotta-50 border border-terracotta-100 flex items-center justify-center text-terracotta-600 group-hover:bg-terracotta-500 group-hover:text-white transition-colors shrink-0">
             <ShoppingBag className="w-5 h-5 stroke-[1.7]" />
           </div>
-          <div className="flex-1 sm:w-full md:flex-1 lg:w-full flex items-center sm:items-end md:items-center lg:items-end justify-between gap-2 min-w-0">
+          <div className="flex-1 lg:w-full flex items-center lg:items-end justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <h2 className="font-serif text-lg sm:text-xl lg:text-2xl font-medium text-ink-900 group-hover:text-terracotta-600 transition-colors leading-snug truncate">
+              <h2 className="font-serif text-lg sm:text-xl lg:text-2xl font-medium text-ink-900 group-hover:text-terracotta-600 transition-colors leading-snug">
                 Groceries
               </h2>
-              <p className="text-xs text-ink-500 mt-0.5 sm:mt-1 truncate">
+              <p className="text-xs text-ink-500 mt-0.5 lg:mt-1 leading-snug">
                 {remainingCount} items remaining
               </p>
             </div>
-            <ArrowRight className="w-4 h-4 text-ink-400 group-hover:text-terracotta-600 group-hover:translate-x-1 transition-all shrink-0 sm:mb-0.5" />
+            <ArrowRight className="w-4 h-4 text-ink-400 group-hover:text-terracotta-600 group-hover:translate-x-1 transition-all shrink-0 lg:mb-0.5" />
           </div>
         </button>
 
@@ -189,21 +189,21 @@ export const Home: React.FC<HomeProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('meals')}
-          className="group w-full min-w-0 bg-white rounded-2xl border border-borderWarm p-4 sm:p-5 md:p-4 lg:p-6 shadow-card hover:shadow-subtle hover:border-botanical-300 transition-all text-left flex flex-row sm:flex-col md:flex-row lg:flex-col items-center sm:items-start md:items-center lg:items-start justify-between gap-3.5 sm:gap-5 md:gap-4 lg:gap-6 sm:min-h-[160px] md:min-h-0 lg:min-h-[176px] cursor-pointer"
+          className="group w-full min-w-0 bg-white rounded-2xl border border-borderWarm p-4 sm:px-5 sm:py-4 lg:p-6 shadow-card hover:shadow-subtle hover:border-botanical-300 transition-all text-left flex flex-row lg:flex-col items-center lg:items-start justify-between gap-3.5 lg:gap-6 lg:h-full lg:min-h-[176px] cursor-pointer"
         >
           <div className="w-10 h-10 rounded-xl bg-botanical-50 border border-botanical-100 flex items-center justify-center text-botanical-600 group-hover:bg-botanical-600 group-hover:text-white transition-colors shrink-0">
             <CalendarDays className="w-5 h-5 stroke-[1.7]" />
           </div>
-          <div className="flex-1 sm:w-full md:flex-1 lg:w-full flex items-center sm:items-end md:items-center lg:items-end justify-between gap-2 min-w-0">
+          <div className="flex-1 lg:w-full flex items-center lg:items-end justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <h2 className="font-serif text-lg sm:text-xl lg:text-2xl font-medium text-ink-900 group-hover:text-botanical-700 transition-colors leading-snug truncate">
+              <h2 className="font-serif text-lg sm:text-xl lg:text-2xl font-medium text-ink-900 group-hover:text-botanical-700 transition-colors leading-snug">
                 Meal Planner
               </h2>
-              <p className="text-xs text-ink-500 mt-0.5 sm:mt-1 truncate">
+              <p className="text-xs text-ink-500 mt-0.5 lg:mt-1 leading-snug">
                 {currentWeekLabel}
               </p>
             </div>
-            <ArrowRight className="w-4 h-4 text-ink-400 group-hover:text-botanical-700 group-hover:translate-x-1 transition-all shrink-0 sm:mb-0.5" />
+            <ArrowRight className="w-4 h-4 text-ink-400 group-hover:text-botanical-700 group-hover:translate-x-1 transition-all shrink-0 lg:mb-0.5" />
           </div>
         </button>
 
@@ -211,21 +211,21 @@ export const Home: React.FC<HomeProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('recipes')}
-          className="group w-full min-w-0 bg-white rounded-2xl border border-borderWarm p-4 sm:p-5 md:p-4 lg:p-6 shadow-card hover:shadow-subtle hover:border-amber-300 transition-all text-left flex flex-row sm:flex-col md:flex-row lg:flex-col items-center sm:items-start md:items-center lg:items-start justify-between gap-3.5 sm:gap-5 md:gap-4 lg:gap-6 sm:min-h-[160px] md:min-h-0 lg:min-h-[176px] cursor-pointer"
+          className="group w-full min-w-0 bg-white rounded-2xl border border-borderWarm p-4 sm:px-5 sm:py-4 lg:p-6 shadow-card hover:shadow-subtle hover:border-amber-300 transition-all text-left flex flex-row lg:flex-col items-center lg:items-start justify-between gap-3.5 lg:gap-6 lg:h-full lg:min-h-[176px] cursor-pointer"
         >
           <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-700 group-hover:bg-amber-600 group-hover:text-white transition-colors shrink-0">
             <BookOpen className="w-5 h-5 stroke-[1.7]" />
           </div>
-          <div className="flex-1 sm:w-full md:flex-1 lg:w-full flex items-center sm:items-end md:items-center lg:items-end justify-between gap-2 min-w-0">
+          <div className="flex-1 lg:w-full flex items-center lg:items-end justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <h2 className="font-serif text-lg sm:text-xl lg:text-2xl font-medium text-ink-900 group-hover:text-amber-800 transition-colors leading-snug truncate">
+              <h2 className="font-serif text-lg sm:text-xl lg:text-2xl font-medium text-ink-900 group-hover:text-amber-800 transition-colors leading-snug">
                 Recipes
               </h2>
-              <p className="text-xs text-ink-500 mt-0.5 sm:mt-1 truncate">
+              <p className="text-xs text-ink-500 mt-0.5 lg:mt-1 leading-snug">
                 Save and cook
               </p>
             </div>
-            <ArrowRight className="w-4 h-4 text-ink-400 group-hover:text-amber-700 group-hover:translate-x-1 transition-all shrink-0 sm:mb-0.5" />
+            <ArrowRight className="w-4 h-4 text-ink-400 group-hover:text-amber-700 group-hover:translate-x-1 transition-all shrink-0 lg:mb-0.5" />
           </div>
         </button>
       </div>
@@ -307,7 +307,7 @@ export const Home: React.FC<HomeProps> = ({
                 <img
                   src={m.image_url}
                   alt={m.title}
-                  className="w-12 h-12 rounded-lg object-cover border border-borderWarm shrink-0"
+                  className="w-12 h-12 rounded-lg object-cover border border-borderWarm bg-cream-200 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
                   <span className="text-[11px] uppercase tracking-wider text-ink-500 font-medium block leading-tight">

@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS household_members (
   role TEXT NOT NULL CHECK (role IN ('Owner', 'Member')),
   avatar_url TEXT,
   initials TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_household_members_household_user UNIQUE (household_id, user_id)
 );
 
 -- Grocery Lists table
@@ -86,6 +87,9 @@ CREATE TABLE IF NOT EXISTS household_invitations (
   token_hash TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL DEFAULT 'Member' CHECK (role IN ('Member', 'Owner')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked', 'expired')),
+  max_uses INT NOT NULL DEFAULT 1,
+  use_count INT NOT NULL DEFAULT 0,
+  invited_name TEXT,
   expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '7 days'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   accepted_at TIMESTAMPTZ,
@@ -120,48 +124,109 @@ CREATE POLICY "Household members can insert/update items"
 
 -- Household Invitations RLS Policies
 DROP POLICY IF EXISTS "Household members can view invitations" ON household_invitations;
-CREATE POLICY "Household members can view invitations"
+CREATE POLICY "Household owners can view invitations"
   ON household_invitations FOR SELECT
   USING (
     household_id IN (
-      SELECT household_id FROM household_members WHERE user_id = auth.uid()
+      SELECT household_id
+      FROM household_members
+      WHERE user_id = auth.uid() AND role = 'Owner'
     )
   );
 
 DROP POLICY IF EXISTS "Household owners can insert invitations" ON household_invitations;
-CREATE POLICY "Household owners can insert invitations"
-  ON household_invitations FOR INSERT
-  WITH CHECK (
-    household_id IN (
-      SELECT household_id FROM household_members WHERE user_id = auth.uid() AND role = 'Owner'
-    )
-  );
-
 DROP POLICY IF EXISTS "Household owners can update invitations" ON household_invitations;
-CREATE POLICY "Household owners can update invitations"
-  ON household_invitations FOR UPDATE
-  USING (
-    household_id IN (
-      SELECT household_id FROM household_members WHERE user_id = auth.uid() AND role = 'Owner'
-    )
-  );
+REVOKE ALL ON TABLE household_invitations FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION get_household_invitations(p_household_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private, extensions
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF NOT is_household_owner(p_household_id) THEN
+    RAISE EXCEPTION 'Only household owners can view invitations';
+  END IF;
+
+  SELECT COALESCE(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', inv.id,
+        'household_id', inv.household_id,
+        'inviter_id', inv.inviter_id,
+        'invited_name', inv.invited_name,
+        'role', inv.role,
+        'status', CASE
+          WHEN inv.status = 'pending' AND inv.expires_at <= NOW() THEN 'expired'
+          ELSE inv.status
+        END,
+        'max_uses', inv.max_uses,
+        'use_count', inv.use_count,
+        'expires_at', inv.expires_at,
+        'created_at', inv.created_at,
+        'accepted_at', inv.accepted_at,
+        'accepted_by', inv.accepted_by
+      )
+      ORDER BY inv.created_at DESC
+    ),
+    '[]'::jsonb
+  )
+  INTO v_result
+  FROM household_invitations inv
+  WHERE inv.household_id = p_household_id;
+
+  RETURN v_result;
+END;
+$$;
+
+DO $$
+DECLARE
+  v_function REGPROCEDURE;
+BEGIN
+  FOR v_function IN
+    SELECT p.oid::REGPROCEDURE
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname IN (
+        'create_household_invitation',
+        'get_invitation_info',
+        'accept_household_invitation'
+      )
+  LOOP
+    EXECUTE format('DROP FUNCTION %s', v_function);
+  END LOOP;
+END;
+$$;
 
 -- Security Definer RPC: create_household_invitation
-CREATE OR REPLACE FUNCTION create_household_invitation(
+CREATE FUNCTION create_household_invitation(
   p_household_id UUID,
-  p_token_hash TEXT,
+  p_raw_token TEXT,
   p_role TEXT DEFAULT 'Member',
-  p_expires_in_days INT DEFAULT 7
+  p_expires_in_days INT DEFAULT 7,
+  p_max_uses INT DEFAULT 1,
+  p_invited_name TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, extensions
 AS $$
 DECLARE
   v_inviter_role TEXT;
   v_invitation_id UUID;
   v_expires_at TIMESTAMPTZ;
+  v_days INT;
+  v_uses INT;
+  v_token_hash TEXT;
 BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Authentication required';
@@ -175,11 +240,14 @@ BEGIN
     RAISE EXCEPTION 'Only household owners can generate invitations';
   END IF;
 
-  IF p_role <> 'Member' AND p_role <> 'Owner' THEN
-    p_role := 'Member';
+  IF p_role IS NOT NULL AND p_role <> 'Member' THEN
+    RAISE EXCEPTION 'Household invitations can only grant the Member role';
   END IF;
 
-  v_expires_at := NOW() + (p_expires_in_days || ' days')::INTERVAL;
+  v_token_hash := private.compute_invitation_token_hash(p_raw_token);
+  v_days := LEAST(GREATEST(COALESCE(p_expires_in_days, 7), 1), 30);
+  v_uses := LEAST(GREATEST(COALESCE(p_max_uses, 1), 1), 25);
+  v_expires_at := NOW() + make_interval(days => v_days);
 
   INSERT INTO household_invitations (
     household_id,
@@ -187,14 +255,20 @@ BEGIN
     token_hash,
     role,
     status,
-    expires_at
+    expires_at,
+    max_uses,
+    use_count,
+    invited_name
   ) VALUES (
     p_household_id,
     auth.uid(),
-    p_token_hash,
-    p_role,
+    v_token_hash,
+    'Member',
     'pending',
-    v_expires_at
+    v_expires_at,
+    v_uses,
+    0,
+    NULLIF(TRIM(COALESCE(p_invited_name, '')), '')
   )
   RETURNING id INTO v_invitation_id;
 
@@ -202,38 +276,60 @@ BEGIN
     'id', v_invitation_id,
     'household_id', p_household_id,
     'expires_at', v_expires_at,
-    'status', 'pending'
+    'max_uses', v_uses,
+    'status', 'pending',
+    'role', 'Member'
   );
 END;
 $$;
 
 -- Security Definer RPC: get_invitation_info (Token validation for invitee screen)
-CREATE OR REPLACE FUNCTION get_invitation_info(p_token_hash TEXT)
+CREATE FUNCTION get_invitation_info(p_raw_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, extensions
 AS $$
 DECLARE
+  v_token_hash TEXT;
   v_inv RECORD;
   v_household RECORD;
   v_inviter RECORD;
 BEGIN
+  BEGIN
+    v_token_hash := private.compute_invitation_token_hash(p_raw_token);
+  EXCEPTION WHEN OTHERS THEN
+    RETURN jsonb_build_object('valid', false, 'reason', 'not_found');
+  END;
+
   SELECT * INTO v_inv
   FROM household_invitations
-  WHERE token_hash = p_token_hash;
+  WHERE token_hash = v_token_hash;
 
   IF NOT FOUND THEN
     RETURN jsonb_build_object('valid', false, 'reason', 'not_found');
+  END IF;
+
+  IF v_inv.status = 'revoked' THEN
+    RETURN jsonb_build_object('valid', false, 'reason', 'revoked');
+  END IF;
+
+  IF v_inv.expires_at <= NOW() THEN
+    UPDATE household_invitations SET status = 'expired'
+    WHERE id = v_inv.id AND status = 'pending';
+    RETURN jsonb_build_object('valid', false, 'reason', 'expired');
+  END IF;
+
+  IF v_inv.status = 'accepted' OR v_inv.use_count >= v_inv.max_uses THEN
+    RETURN jsonb_build_object('valid', false, 'reason', 'already_accepted');
   END IF;
 
   IF v_inv.status <> 'pending' THEN
     RETURN jsonb_build_object('valid', false, 'reason', v_inv.status);
   END IF;
 
-  IF v_inv.expires_at <= NOW() THEN
-    UPDATE household_invitations SET status = 'expired' WHERE id = v_inv.id;
-    RETURN jsonb_build_object('valid', false, 'reason', 'expired');
+  IF v_inv.role <> 'Member' THEN
+    RETURN jsonb_build_object('valid', false, 'reason', 'forbidden_role');
   END IF;
 
   SELECT name INTO v_household FROM households WHERE id = v_inv.household_id;
@@ -244,52 +340,68 @@ BEGIN
     'household_id', v_inv.household_id,
     'household_name', COALESCE(v_household.name, 'Household'),
     'inviter_name', COALESCE(v_inviter.name, 'Family Member'),
-    'role', v_inv.role,
+    'role', 'Member',
+    'max_uses', v_inv.max_uses,
+    'use_count', v_inv.use_count,
     'expires_at', v_inv.expires_at
   );
 END;
 $$;
 
 -- Security Definer RPC: accept_household_invitation
-CREATE OR REPLACE FUNCTION accept_household_invitation(
-  p_token_hash TEXT,
+CREATE FUNCTION accept_household_invitation(
+  p_raw_token TEXT,
   p_member_name TEXT DEFAULT NULL,
   p_avatar_url TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, private, extensions
 AS $$
 DECLARE
+  v_token_hash TEXT;
   v_inv RECORD;
   v_user_id UUID;
   v_existing_member RECORD;
   v_name TEXT;
   v_initials TEXT;
   v_household RECORD;
+  v_member_id UUID;
+  v_next_use_count INT;
 BEGIN
   v_user_id := auth.uid();
   IF v_user_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required to accept invitation';
   END IF;
 
+  BEGIN
+    v_token_hash := private.compute_invitation_token_hash(p_raw_token);
+  EXCEPTION WHEN OTHERS THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Invalid invitation link');
+  END;
+
   SELECT * INTO v_inv
   FROM household_invitations
-  WHERE token_hash = p_token_hash
+  WHERE token_hash = v_token_hash
   FOR UPDATE;
 
   IF NOT FOUND THEN
     RETURN jsonb_build_object('success', false, 'error', 'Invalid invitation');
   END IF;
 
+  IF v_inv.status = 'revoked' THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Invitation has been revoked');
+  END IF;
+
   IF v_inv.expires_at <= NOW() THEN
-    UPDATE household_invitations SET status = 'expired' WHERE id = v_inv.id;
+    UPDATE household_invitations SET status = 'expired'
+    WHERE id = v_inv.id AND status = 'pending';
     RETURN jsonb_build_object('success', false, 'error', 'Invitation has expired');
   END IF;
 
-  IF v_inv.status = 'revoked' THEN
-    RETURN jsonb_build_object('success', false, 'error', 'Invitation has been revoked');
+  IF v_inv.role <> 'Member' THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Owner-role invitations are not permitted');
   END IF;
 
   SELECT * INTO v_existing_member
@@ -311,9 +423,13 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'Invitation is no longer active');
   END IF;
 
+  IF v_inv.use_count >= v_inv.max_uses THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Invitation has already been used');
+  END IF;
+
   v_name := TRIM(COALESCE(p_member_name, ''));
   IF v_name = '' THEN
-    v_name := 'Family Member';
+    v_name := COALESCE(NULLIF(TRIM(v_inv.invited_name), ''), 'Family Member');
   END IF;
 
   v_initials := UPPER(SUBSTRING(v_name FROM 1 FOR 2));
@@ -330,14 +446,33 @@ BEGIN
     v_inv.household_id,
     v_user_id,
     v_name,
-    v_inv.role,
+    'Member',
     p_avatar_url,
     v_initials,
     NOW()
-  );
+  )
+  ON CONFLICT (household_id, user_id) DO NOTHING
+  RETURNING id INTO v_member_id;
 
+  IF v_member_id IS NULL THEN
+    SELECT * INTO v_existing_member
+    FROM household_members
+    WHERE household_id = v_inv.household_id AND user_id = v_user_id;
+
+    SELECT name INTO v_household FROM households WHERE id = v_inv.household_id;
+    RETURN jsonb_build_object(
+      'success', true,
+      'already_member', true,
+      'household_id', v_inv.household_id,
+      'household_name', v_household.name,
+      'role', v_existing_member.role
+    );
+  END IF;
+
+  v_next_use_count := v_inv.use_count + 1;
   UPDATE household_invitations
-  SET status = 'accepted',
+  SET use_count = v_next_use_count,
+      status = CASE WHEN v_next_use_count >= v_inv.max_uses THEN 'accepted' ELSE 'pending' END,
       accepted_at = NOW(),
       accepted_by = v_user_id
   WHERE id = v_inv.id;
@@ -349,8 +484,29 @@ BEGIN
     'already_member', false,
     'household_id', v_inv.household_id,
     'household_name', v_household.name,
-    'role', v_inv.role
+    'role', 'Member'
   );
 END;
 $$;
+
+REVOKE ALL ON TABLE household_invitations FROM PUBLIC, anon, authenticated;
+
+REVOKE ALL ON FUNCTION get_household_invitations(UUID)
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION create_household_invitation(UUID, TEXT, TEXT, INT, INT, TEXT)
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION get_invitation_info(TEXT)
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION accept_household_invitation(TEXT, TEXT, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION get_household_invitations(UUID)
+  TO authenticated;
+GRANT EXECUTE ON FUNCTION create_household_invitation(UUID, TEXT, TEXT, INT, INT, TEXT)
+  TO authenticated;
+GRANT EXECUTE ON FUNCTION get_invitation_info(TEXT)
+  TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION accept_household_invitation(TEXT, TEXT, TEXT)
+  TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
 `;

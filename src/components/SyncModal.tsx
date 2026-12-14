@@ -18,12 +18,15 @@ import {
 import { syncEngine, SyncEngineStatus } from '../sync/syncEngine';
 import { db } from '../db/database';
 import { OutboxOperation, ConflictLogEntry, Item } from '../sync/types';
-import { realtimeCoordinator } from '../sync/realtime';
+import { realtimeCoordinator, type RealtimeConnectionState } from '../sync/realtime';
+import { getTruthfulSyncDisplay } from '../sync/syncStatusHelper';
 
 interface SyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   syncStatus: SyncEngineStatus;
+  realtimeState?: RealtimeConnectionState;
+  realtimeError?: string | null;
   items: Item[];
 }
 
@@ -31,6 +34,8 @@ export const SyncModal: React.FC<SyncModalProps> = ({
   isOpen,
   onClose,
   syncStatus,
+  realtimeState,
+  realtimeError,
   items,
 }) => {
   const [operations, setOperations] = useState<OutboxOperation[]>([]);
@@ -48,11 +53,17 @@ export const SyncModal: React.FC<SyncModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setShowDetails(false);
-      loadData();
-      const interval = setInterval(loadData, 800);
+      void loadData();
+      const interval = setInterval(() => void loadData(), 800);
       return () => clearInterval(interval);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen) {
+      void loadData();
+    }
+  }, [isOpen, syncStatus, realtimeState]);
 
   if (!isOpen) return null;
 
@@ -62,6 +73,9 @@ export const SyncModal: React.FC<SyncModalProps> = ({
 
   const handleFlushNow = async () => {
     await syncEngine.flushOutbox();
+    if (realtimeState === 'error') {
+      await realtimeCoordinator.retryConnection();
+    }
     await loadData();
   };
 
@@ -81,7 +95,7 @@ export const SyncModal: React.FC<SyncModalProps> = ({
   };
 
   const handleClearOutbox = async () => {
-    await db.outbox_operations.clear();
+    await syncEngine.clearOutbox();
     await loadData();
   };
 
@@ -112,14 +126,34 @@ export const SyncModal: React.FC<SyncModalProps> = ({
     }
   };
 
-  // Derive genuine sync state
-  const isOffline = !syncStatus.isOnline;
-  const pendingOpsCount = Math.max(
-    syncStatus.pendingCount,
-    operations.filter((op) => op.status === 'pending' || op.status === 'in_flight').length
+  // Derive unified sync state using the shared source of truth helper
+  const pendingOps = operations.filter(
+    (op) => op.status === 'pending' || op.status === 'in_flight'
   );
-  const isSyncing = !isOffline && (syncStatus.isSyncing || pendingOpsCount > 0);
-  const isSynced = !isOffline && !isSyncing && pendingOpsCount === 0 && operations.length === 0;
+  const failedOps = operations.filter((op) => op.status === 'failed');
+  const pendingOpsCount = Math.max(syncStatus.pendingCount, pendingOps.length);
+  const failedOpsCount = Math.max(syncStatus.failedCount ?? 0, failedOps.length);
+  const effectiveLastError =
+    syncStatus.lastError || failedOps[failedOps.length - 1]?.last_error || null;
+  const effectiveSyncStatus: SyncEngineStatus = {
+    ...syncStatus,
+    pendingCount: pendingOpsCount,
+    failedCount: failedOpsCount,
+    lastError: effectiveLastError,
+  };
+  const syncDisplay = getTruthfulSyncDisplay(effectiveSyncStatus, realtimeState);
+  const activeError =
+    effectiveLastError ||
+    (realtimeState === 'error'
+      ? realtimeError || 'Realtime connection reported a channel error.'
+      : null);
+
+  const isOffline = syncDisplay.kind === 'offline';
+  const isError = syncDisplay.kind === 'error';
+  const isSyncing = syncDisplay.kind === 'syncing';
+  const isSynced = syncDisplay.kind === 'synced';
+  const isReconnectingOrConnecting =
+    syncDisplay.kind === 'connecting' || syncDisplay.kind === 'reconnecting';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
@@ -173,6 +207,10 @@ export const SyncModal: React.FC<SyncModalProps> = ({
                     <div className="w-12 h-12 rounded-full bg-sand-200/70 border border-borderWarm flex items-center justify-center text-ink-600 shrink-0">
                       <WifiOff className="w-6 h-6 text-ink-700" />
                     </div>
+                  ) : isError ? (
+                    <div className="w-12 h-12 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                      <AlertCircle className="w-6 h-6 text-amber-600" />
+                    </div>
                   ) : isSyncing ? (
                     <div className="w-12 h-12 rounded-full bg-terracotta-50 border border-terracotta-200 flex items-center justify-center text-terracotta-500 shrink-0">
                       <RefreshCw className="w-6 h-6 animate-spin text-terracotta-500" />
@@ -193,10 +231,14 @@ export const SyncModal: React.FC<SyncModalProps> = ({
                     <span className="text-xs font-semibold text-ink-800">
                       {isOffline
                         ? 'Offline'
+                        : isError
+                        ? 'Sync Error'
                         : isSyncing
                         ? 'Connecting & Syncing'
                         : isSynced
                         ? 'Connected'
+                        : isReconnectingOrConnecting
+                        ? syncDisplay.householdLabel
                         : 'Pending Sync'}
                     </span>
                   </div>
@@ -204,30 +246,10 @@ export const SyncModal: React.FC<SyncModalProps> = ({
 
                 {/* Subtle Status Pill */}
                 <div
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 shrink-0 ${
-                    isOffline
-                      ? 'bg-cream-200 text-ink-700 border border-borderWarm'
-                      : isSyncing
-                      ? 'bg-terracotta-50 text-terracotta-700 border border-terracotta-200'
-                      : isSynced
-                      ? 'bg-botanical-50 text-botanical-700 border border-botanical-200'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200'
-                  }`}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 shrink-0 border ${syncDisplay.pillBgClass} ${syncDisplay.pillTextClass}`}
                 >
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      isOffline
-                        ? 'bg-ink-400'
-                        : isSyncing
-                        ? 'bg-terracotta-500 animate-pulse'
-                        : isSynced
-                        ? 'bg-botanical-600'
-                        : 'bg-amber-500 animate-pulse'
-                    }`}
-                  />
-                  <span>
-                    {isOffline ? 'Offline' : isSyncing ? 'Syncing' : isSynced ? 'Synced' : 'Pending'}
-                  </span>
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${syncDisplay.dotClass}`} />
+                  <span>{syncDisplay.shortLabel}</span>
                 </div>
               </div>
 
@@ -236,23 +258,44 @@ export const SyncModal: React.FC<SyncModalProps> = ({
                 <h3 className="font-serif text-xl sm:text-2xl font-medium text-ink-900 tracking-tight">
                   {isOffline
                     ? 'Offline — changes saved on this device'
+                    : isError
+                    ? 'Sync error detected'
                     : isSyncing
                     ? 'Syncing…'
                     : isSynced
                     ? 'All changes synced'
+                    : isReconnectingOrConnecting
+                    ? syncDisplay.householdLabel
                     : 'Syncing…'}
                 </h3>
                 <p className="text-sm text-ink-600 leading-relaxed">
                   {isOffline
                     ? 'You can continue organizing your pantry and grocery list. Everything is saved locally on this device and will sync automatically once reconnected.'
+                    : isError
+                    ? activeError || 'One or more household sync operations encountered an error. Retry sync to recover.'
                     : isSyncing
                     ? pendingOpsCount > 0
                       ? `Uploading ${pendingOpsCount} update${pendingOpsCount === 1 ? '' : 's'} to cloud storage...`
                       : 'Uploading your changes to cloud storage...'
                     : isSynced
                     ? 'Everything is up to date and safely stored across your household.'
+                    : isReconnectingOrConnecting
+                    ? 'Establishing live household synchronization channel...'
                     : 'Pending operations are waiting to be uploaded to cloud storage.'}
                 </p>
+                {isError && (
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleFlushNow()}
+                      disabled={syncStatus.isSyncing}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-terracotta-500 hover:bg-terracotta-600 disabled:opacity-50 text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncStatus.isSyncing ? 'animate-spin' : ''}`} />
+                      <span>Retry Sync</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Timestamp & Local Storage Indicators */}
@@ -380,10 +423,10 @@ export const SyncModal: React.FC<SyncModalProps> = ({
                 </div>
               )}
 
-              {syncStatus.lastError && (
+              {activeError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 flex items-center gap-2 animate-fadeIn">
                   <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                  <span>Last sync error: {syncStatus.lastError}</span>
+                  <span>Last sync error: {activeError}</span>
                 </div>
               )}
 
@@ -573,6 +616,11 @@ export const SyncModal: React.FC<SyncModalProps> = ({
                           <div className="text-[11px] text-ink-500 truncate">
                             ID: {op.entity_id} • Created: {new Date(op.created_at).toLocaleTimeString()}
                           </div>
+                          {op.last_error && (
+                            <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 px-2 py-1 rounded">
+                              Error: {op.last_error}
+                            </div>
+                          )}
                           <pre className="text-[10px] bg-cream-100 p-2 rounded overflow-x-auto text-ink-800">
                             {JSON.stringify(op.payload, null, 2)}
                           </pre>

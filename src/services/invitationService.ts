@@ -25,35 +25,95 @@ export interface AcceptInvitationResult {
   role?: 'Owner' | 'Member';
 }
 
+export const PENDING_INVITE_STORAGE_KEY = 'kepvra_pending_invite_token';
+
+export function persistPendingInviteFromRedirect(redirect: string | null): string | null {
+  if (!redirect || typeof window === 'undefined') return null;
+
+  try {
+    const parsed = new URL(redirect, window.location.origin);
+    if (parsed.origin !== window.location.origin || parsed.pathname !== '/join') return null;
+
+    const token = parsed.searchParams.get('token') || parsed.searchParams.get('invite');
+    if (!token?.trim()) return null;
+
+    try {
+      window.sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, token.trim());
+    } catch {
+      // The callback URL remains available to restore the token if storage is unavailable.
+    }
+    return token.trim();
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Resolves the canonical public app URL based on environment or window location.
- * Never hardcodes localhost or fixed slugs.
+ * Resolves the active application origin for invitation and auth redirect URLs.
+ * Prefers the live browser origin (`window.location.origin`) so localhost, Vercel
+ * Preview, and production environments always target their matching backend.
  */
 export function getAppBaseUrl(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    window.location.origin !== 'null'
+  ) {
+    return window.location.origin.replace(/\/$/, '');
+  }
+
   const envUrl = import.meta.env.VITE_APP_URL;
   if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
     return envUrl.trim().replace(/\/$/, '');
   }
 
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return window.location.origin.replace(/\/$/, '');
-  }
+  return '';
+}
 
-  return 'https://kept.app';
+export function normalizeInvitationMetadataRows(
+  rows: unknown,
+  localExisting: HouseholdInvitation[] = []
+): HouseholdInvitation[] {
+  if (!Array.isArray(rows)) return [];
+  const localTokenMap = new Map(
+    localExisting.filter((i) => i.token).map((i) => [i.id, i.token])
+  );
+
+  return rows.map((raw) => {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    const id = String(row.id);
+    return {
+      id,
+      household_id: String(row.household_id),
+      inviter_id: String(row.inviter_id),
+      token: localTokenMap.get(id) || '',
+      token_hash: '',
+      invited_name: row.invited_name ? String(row.invited_name) : undefined,
+      role: row.role === 'Owner' ? 'Owner' : 'Member',
+      status: (row.status as HouseholdInvitation['status']) || 'pending',
+      max_uses: typeof row.max_uses === 'number' ? row.max_uses : 1,
+      use_count: typeof row.use_count === 'number' ? row.use_count : 0,
+      expires_at: String(row.expires_at),
+      created_at: String(row.created_at),
+      accepted_at: row.accepted_at ? String(row.accepted_at) : undefined,
+      accepted_by: row.accepted_by ? String(row.accepted_by) : undefined,
+    };
+  });
 }
 
 /**
  * Generates a cryptographically strong, unguessable random token.
  */
 export function generateSecureToken(): string {
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    const bytes = new Uint8Array(24);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes)
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
+  if (typeof crypto === 'undefined' || !crypto.getRandomValues) {
+    throw new Error('Secure invitation links require a cryptographically secure browser.');
   }
-  return `${Date.now()}_${Math.random().toString(36).substring(2, 15)}_${Math.random().toString(36).substring(2, 15)}`;
+
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 /**
@@ -61,34 +121,40 @@ export function generateSecureToken(): string {
  */
 export async function hashToken(token: string): Promise<string> {
   const trimmed = token.trim();
-  if (typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest) {
-    try {
-      const msgBuffer = new TextEncoder().encode(trimmed);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-    } catch {
-      // Fallback below
-    }
+  if (!trimmed) {
+    throw new Error('Invitation token is required.');
+  }
+  if (typeof crypto === 'undefined' || !crypto.subtle?.digest) {
+    throw new Error('Secure invitation validation requires Web Crypto.');
   }
 
-  // Pure JS DJB2/FNV-like deterministic fallback if WebCrypto subtle is unavailable in test runner
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < trimmed.length; i++) {
-    hash ^= trimmed.charCodeAt(i);
-    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
-  }
-  return `hash_${Math.abs(hash).toString(16)}_${trimmed.substring(0, 8)}`;
+  const msgBuffer = new TextEncoder().encode(trimmed);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 export class InvitationService {
+  // In-memory peppered index for offline simulation mode only (never stored in Dexie or sent to Supabase)
+  private readonly localSimulationPepper = generateSecureToken();
+  private readonly localHashToInviteId = new Map<string, string>();
+  private readonly activeInviteTokens = new Map<
+    string,
+    { inviterId: string; token: string; expiresAt: string }
+  >();
+
+  private async computeLocalPepperedHash(rawToken: string): Promise<string> {
+    return hashToken(`${this.localSimulationPepper}:${rawToken.trim()}`);
+  }
+
   /**
    * Generates a new invitation for a household.
    */
   public async createInvitation(params: {
     householdId: string;
     inviterId: string;
-    role?: 'Owner' | 'Member';
+    role?: 'Member';
     expiresInDays?: number;
     maxUses?: number;
     invitedName?: string;
@@ -111,51 +177,51 @@ export class InvitationService {
       throw new Error('Household ID is required to create an invitation.');
     }
 
+    if ((role as string) !== 'Member') {
+      throw new Error('Household invitations can only grant the Member role.');
+    }
+
     const token = generateSecureToken();
-    const tokenHash = await hashToken(token);
     const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString();
     const now = new Date().toISOString();
     const id = generateUUID();
 
     if (isSupabaseConfigured && supabase) {
-      let { data, error } = await supabase.rpc('create_household_invitation', {
+      const { data, error } = await supabase.rpc('create_household_invitation', {
         p_household_id: householdId,
-        p_token_hash: tokenHash,
+        p_raw_token: token,
         p_role: role,
         p_expires_in_days: expiresInDays,
         p_max_uses: maxUses,
         p_invited_name: invitedName?.trim() || null,
       });
 
-      // Graceful fallback if the remote SQL RPC is still on the 4-argument signature
-      if (error && error.message?.includes('p_max_uses')) {
-        const fallbackRes = await supabase.rpc('create_household_invitation', {
-          p_household_id: householdId,
-          p_token_hash: tokenHash,
-          p_role: role,
-          p_expires_in_days: expiresInDays,
-        });
-        data = fallbackRes.data;
-        error = fallbackRes.error;
-      }
-
       if (error) {
         throw new Error(`Failed to create cloud invitation: ${error.message}`);
       }
 
-      const returnedId = (data as { id?: string })?.id || id;
-      const returnedExpiresAt = (data as { expires_at?: string })?.expires_at || expiresAt;
+      const response = data as {
+        id?: string;
+        expires_at?: string;
+        max_uses?: number;
+      } | null;
+      if (!response?.id || !response.expires_at) {
+        throw new Error('Invitation service returned an incomplete response.');
+      }
+
+      const returnedId = response.id;
+      const returnedExpiresAt = response.expires_at;
 
       await db.household_invitations.put({
         id: returnedId,
         household_id: householdId,
         inviter_id: inviterId,
-        token,
-        token_hash: tokenHash,
+        token: '',
+        token_hash: '',
         invited_name: invitedName?.trim() || undefined,
-        role,
+        role: 'Member',
         status: 'pending',
-        max_uses: maxUses,
+        max_uses: response.max_uses ?? maxUses,
         use_count: 0,
         expires_at: returnedExpiresAt,
         created_at: now,
@@ -169,15 +235,18 @@ export class InvitationService {
       };
     }
 
-    // Local / Offline Simulation Mode (Dexie)
+    // Local / Offline Simulation Mode (Dexie): keep peppered digest only in memory
+    const localPepperedHash = await this.computeLocalPepperedHash(token);
+    this.localHashToInviteId.set(localPepperedHash, id);
+
     const invitationRecord: HouseholdInvitation = {
       id,
       household_id: householdId,
       inviter_id: inviterId,
-      token,
-      token_hash: tokenHash,
+      token: '',
+      token_hash: '',
       invited_name: invitedName?.trim() || undefined,
-      role,
+      role: 'Member',
       status: 'pending',
       max_uses: maxUses,
       use_count: 0,
@@ -186,6 +255,11 @@ export class InvitationService {
     };
 
     await db.household_invitations.put(invitationRecord);
+    this.activeInviteTokens.set(householdId, {
+      inviterId,
+      token,
+      expiresAt,
+    });
 
     return {
       id,
@@ -199,40 +273,23 @@ export class InvitationService {
     if (!householdId) return [];
 
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('household_invitations')
-        .select('*')
-        .eq('household_id', householdId)
-        .order('created_at', { ascending: false });
+      const { data, error } = await supabase.rpc('get_household_invitations', {
+        p_household_id: householdId,
+      });
 
-      if (!error && data) {
-        const localExisting = await db.household_invitations
-          .where('household_id')
-          .equals(householdId)
-          .toArray();
-        const localTokenMap = new Map(
-          localExisting.filter((i) => i.token).map((i) => [i.id, i.token])
-        );
-
-        const mapped: HouseholdInvitation[] = data.map((row) => ({
-          id: String(row.id),
-          household_id: String(row.household_id),
-          inviter_id: String(row.inviter_id),
-          token: localTokenMap.get(String(row.id)) || '',
-          token_hash: String(row.token_hash || ''),
-          invited_name: row.invited_name ? String(row.invited_name) : undefined,
-          role: row.role === 'Owner' ? 'Owner' : 'Member',
-          status: (row.status as HouseholdInvitation['status']) || 'pending',
-          max_uses: typeof row.max_uses === 'number' ? row.max_uses : 1,
-          use_count: typeof row.use_count === 'number' ? row.use_count : 0,
-          expires_at: String(row.expires_at),
-          created_at: String(row.created_at),
-          accepted_at: row.accepted_at ? String(row.accepted_at) : undefined,
-          accepted_by: row.accepted_by ? String(row.accepted_by) : undefined,
-        }));
-        await db.household_invitations.bulkPut(mapped);
-        return mapped;
+      if (error) {
+        throw new Error(`Failed to list household invitations: ${error.message}`);
       }
+
+      const localExisting = await db.household_invitations
+        .where('household_id')
+        .equals(householdId)
+        .toArray();
+      const mapped = normalizeInvitationMetadataRows(data, localExisting);
+      if (mapped.length > 0) {
+        await db.household_invitations.bulkPut(mapped);
+      }
+      return mapped;
     }
 
     return await db.household_invitations
@@ -254,18 +311,13 @@ export class InvitationService {
       });
 
       if (error) {
-        // Fallback to direct owner RLS update if custom RPC isn't deployed yet
-        const { error: updateErr } = await supabase
-          .from('household_invitations')
-          .update({ status: 'revoked' })
-          .eq('id', invitationId);
-        if (updateErr) {
-          return { success: false, error: updateErr.message };
-        }
-      } else if ((data as { success?: boolean; error?: string })?.success === false) {
+        return { success: false, error: error.message };
+      }
+      const response = data as { success?: boolean; error?: string } | null;
+      if (!response?.success) {
         return {
           success: false,
-          error: (data as { error?: string }).error || 'Could not revoke invitation',
+          error: response?.error || 'Could not revoke invitation',
         };
       }
     }
@@ -281,24 +333,39 @@ export class InvitationService {
     const now = new Date().toISOString();
 
     if (isSupabaseConfigured && supabase) {
-      // In cloud mode, because token_hash is stored as a one-way cryptographic hash
-      // to protect link integrity, we generate a fresh link when the owner requests to share.
-      const fresh = await this.createInvitation({ householdId, inviterId });
-      return fresh.inviteUrl;
+      const active = this.activeInviteTokens.get(householdId);
+      if (active && active.inviterId === inviterId && active.expiresAt > now) {
+        const info = await this.getInvitationInfo(active.token);
+        if (info.valid) {
+          return `${getAppBaseUrl()}/join?token=${encodeURIComponent(active.token)}`;
+        }
+        this.activeInviteTokens.delete(householdId);
+      }
+
+      const created = await this.createInvitation({ householdId, inviterId });
+      this.activeInviteTokens.set(householdId, {
+        inviterId,
+        token: created.token,
+        expiresAt: created.expiresAt,
+      });
+      return created.inviteUrl;
     }
 
-    // Local Dexie search
-    const existing = await db.household_invitations
-      .where('household_id')
-      .equals(householdId)
-      .filter((inv) => inv.status === 'pending' && inv.expires_at > now)
-      .first();
-
-    if (existing && existing.token) {
-      return `${getAppBaseUrl()}/join?token=${existing.token}`;
+    const active = this.activeInviteTokens.get(householdId);
+    if (active && active.inviterId === inviterId && active.expiresAt > now) {
+      const info = await this.getInvitationInfo(active.token);
+      if (info.valid) {
+        return `${getAppBaseUrl()}/join?token=${encodeURIComponent(active.token)}`;
+      }
+      this.activeInviteTokens.delete(householdId);
     }
 
     const created = await this.createInvitation({ householdId, inviterId });
+    this.activeInviteTokens.set(householdId, {
+      inviterId,
+      token: created.token,
+      expiresAt: created.expiresAt,
+    });
     return created.inviteUrl;
   }
 
@@ -311,11 +378,10 @@ export class InvitationService {
     }
 
     const cleanToken = token.trim();
-    const tokenHash = await hashToken(cleanToken);
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.rpc('get_invitation_info', {
-        p_token_hash: tokenHash,
+        p_raw_token: cleanToken,
       });
 
       if (error) {
@@ -325,11 +391,11 @@ export class InvitationService {
       return data as InvitationDetails;
     }
 
-    // Local Dexie validation
+    // Local simulation validation via in-memory peppered digest
     const now = new Date().toISOString();
-    const inv = await db.household_invitations
-      .filter((i) => i.token === cleanToken || i.token_hash === tokenHash)
-      .first();
+    const localPepperedHash = await this.computeLocalPepperedHash(cleanToken);
+    const invId = this.localHashToInviteId.get(localPepperedHash);
+    const inv = invId ? await db.household_invitations.get(invId) : undefined;
 
     if (!inv) {
       return { valid: false, reason: 'not_found' };
@@ -360,7 +426,7 @@ export class InvitationService {
       household_name: household?.name || 'Shared Household',
       inviter_name: inviter?.name || 'Household Owner',
       invited_name: inv.invited_name,
-      role: inv.role,
+      role: 'Member',
       max_uses: inv.max_uses ?? 1,
       use_count: inv.use_count ?? 0,
       expires_at: inv.expires_at,
@@ -378,11 +444,14 @@ export class InvitationService {
   }): Promise<AcceptInvitationResult> {
     const { token, userId, memberName, avatarUrl } = params;
     const cleanToken = token.trim();
-    const tokenHash = await hashToken(cleanToken);
+
+    if (!cleanToken) {
+      return { success: false, error: 'Invalid invitation link.' };
+    }
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.rpc('accept_household_invitation', {
-        p_token_hash: tokenHash,
+        p_raw_token: cleanToken,
         p_member_name: memberName,
         p_avatar_url: avatarUrl || null,
       });
@@ -394,11 +463,11 @@ export class InvitationService {
       return data as AcceptInvitationResult;
     }
 
-    // Local / Offline Simulation mode acceptance
+    // Local / Offline Simulation mode acceptance via in-memory peppered digest
     const now = new Date().toISOString();
-    const inv = await db.household_invitations
-      .filter((i) => i.token === cleanToken || i.token_hash === tokenHash)
-      .first();
+    const localPepperedHash = await this.computeLocalPepperedHash(cleanToken);
+    const invId = this.localHashToInviteId.get(localPepperedHash);
+    const inv = invId ? await db.household_invitations.get(invId) : undefined;
 
     if (!inv) {
       return { success: false, error: 'Invalid invitation link.' };
@@ -453,7 +522,7 @@ export class InvitationService {
       household_id: inv.household_id,
       user_id: userId,
       name: trimmedName,
-      role: inv.role,
+      role: 'Member',
       avatar_url: avatarUrl,
       initials,
       created_at: now,
@@ -477,7 +546,7 @@ export class InvitationService {
       already_member: false,
       household_id: inv.household_id,
       household_name: householdName,
-      role: inv.role,
+      role: 'Member',
     };
   }
 }

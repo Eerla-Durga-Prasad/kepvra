@@ -58,8 +58,8 @@ export interface HouseholdInvitation {
   id: string;
   household_id: string;
   inviter_id: string;
-  token: string;
-  token_hash: string;
+  token?: string;
+  token_hash?: string;
   invited_name?: string;
   role: 'Owner' | 'Member';
   status: InvitationStatus;

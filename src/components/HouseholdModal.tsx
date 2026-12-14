@@ -13,7 +13,7 @@ import {
   Ban,
 } from 'lucide-react';
 import { HouseholdInvitation, HouseholdMember } from '../sync/types';
-import { invitationService, getAppBaseUrl } from '../services/invitationService';
+import { invitationService } from '../services/invitationService';
 import { syncEngine } from '../sync/syncEngine';
 
 interface HouseholdModalProps {
@@ -26,7 +26,9 @@ interface HouseholdModalProps {
   isOwner?: boolean;
   onlineUserIds?: Set<string>;
   invitations?: HouseholdInvitation[];
-  onRevokeInvitation?: (invitationId: string) => Promise<void> | void;
+  onRevokeInvitation?: (
+    invitationId: string
+  ) => Promise<{ success: boolean; error?: string }>;
   onInvitationCreated?: () => Promise<void> | void;
   onAddMember?: (name: string, role: 'Owner' | 'Member') => void;
 }
@@ -52,7 +54,6 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
 
   // Invite member state
   const [inviteeName, setInviteeName] = useState('');
-  const [inviteeRole, setInviteeRole] = useState<'Owner' | 'Member'>('Member');
   const [expiresInDays, setExpiresInDays] = useState<number>(7);
   const [maxUses, setMaxUses] = useState<number>(1);
   const [generatingCustom, setGeneratingCustom] = useState(false);
@@ -108,14 +109,19 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
       try {
         urlToCopy = await invitationService.getOrCreateActiveInviteLink(householdId, activeUserId);
         setActiveInviteUrl(urlToCopy);
-      } catch {
-        urlToCopy = `${getAppBaseUrl()}/join`;
+      } catch (err: unknown) {
+        setLinkError(err instanceof Error ? err.message : 'Unable to create invitation link.');
+        return;
       }
     }
     if (!urlToCopy) return;
-    await navigator.clipboard.writeText(urlToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(urlToCopy);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err: unknown) {
+      setLinkError(err instanceof Error ? err.message : 'Could not copy the invitation link.');
+    }
   };
 
   const handleGenerateCustomInvite = async (e: React.FormEvent) => {
@@ -128,7 +134,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
       const result = await invitationService.createInvitation({
         householdId,
         inviterId: activeUserId,
-        role: inviteeRole,
+        role: 'Member',
         expiresInDays,
         maxUses,
         invitedName: inviteeName.trim(),
@@ -148,19 +154,32 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
 
   const handleRevoke = async (id: string) => {
     setRevokingId(id);
+    setLinkError(null);
     try {
       if (onRevokeInvitation) {
-        await onRevokeInvitation(id);
+        const result = await onRevokeInvitation(id);
+        if (!result.success) {
+          setLinkError(result.error || 'Could not revoke invitation.');
+          return;
+        }
       } else {
-        await invitationService.revokeInvitation(id);
+        const result = await invitationService.revokeInvitation(id);
+        if (!result.success) {
+          setLinkError(result.error || 'Could not revoke invitation.');
+          return;
+        }
         await onInvitationCreated?.();
       }
+    } catch (err: unknown) {
+      setLinkError(err instanceof Error ? err.message : 'Could not revoke invitation.');
     } finally {
       setRevokingId(null);
     }
   };
 
-  const activePendingInvitations = invitations.filter((inv) => inv.status === 'pending');
+  const activePendingInvitations = invitations.filter(
+    (inv) => inv.status === 'pending' && inv.expires_at > new Date().toISOString()
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -219,7 +238,8 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                         {isOnline && (
                           <span
                             title="Online now"
-                            className="w-2.5 h-2.5 rounded-full bg-botanical-500 border-2 border-white absolute -bottom-0.5 -right-0.5"
+                            aria-label="Online"
+                            className="w-2.5 h-2.5 rounded-full bg-blue-500 border-2 border-white absolute -bottom-0.5 -right-0.5"
                           />
                         )}
                       </div>
@@ -240,7 +260,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                             </span>
                           )}
                         </div>
-                        <span className="text-xs text-ink-400">
+                        <span className={isOnline ? 'text-xs text-blue-700 font-medium' : 'text-xs text-ink-400'}>
                           {isOnline ? 'Online' : 'Offline'}
                         </span>
                       </div>
@@ -290,7 +310,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                       type="button"
                       onClick={handleCopyGeneralLink}
                       disabled={loadingLink || !activeInviteUrl}
-                      className="px-3 py-2 bg-terracotta-500 hover:bg-terracotta-600 disabled:opacity-50 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shadow-subtle"
+                      className="min-h-9 px-3 py-2 bg-terracotta-500 hover:bg-terracotta-600 disabled:opacity-50 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shadow-subtle"
                     >
                       {copied ? (
                         <>
@@ -309,7 +329,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                         href={buildWhatsAppUrl(activeInviteUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-2 bg-botanical-600 hover:bg-botanical-700 text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors shadow-subtle"
+                        className="min-h-9 px-2.5 py-2 bg-botanical-600 hover:bg-botanical-700 text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors shadow-subtle"
                         title="Share via WhatsApp"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
@@ -332,7 +352,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2">
                   <input
                     type="text"
                     placeholder="Member name..."
@@ -341,19 +361,8 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                       setInviteeName(e.target.value);
                       setCustomInviteUrl(null);
                     }}
-                    className="sm:col-span-2 px-3 py-2 text-xs bg-cream-50 border border-borderWarm rounded-lg text-ink-900 focus:outline-none focus:border-terracotta-500"
+                    className="w-full min-w-0 px-3 py-2 text-xs bg-cream-50 border border-borderWarm rounded-lg text-ink-900 focus:outline-none focus:border-terracotta-500"
                   />
-                  <select
-                    value={inviteeRole}
-                    onChange={(e) => {
-                      setInviteeRole(e.target.value as 'Owner' | 'Member');
-                      setCustomInviteUrl(null);
-                    }}
-                    className="px-2.5 py-2 text-xs bg-cream-50 border border-borderWarm rounded-lg text-ink-900 focus:outline-none focus:border-terracotta-500"
-                  >
-                    <option value="Member">Member</option>
-                    <option value="Owner">Owner</option>
-                  </select>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -399,7 +408,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                     <div className="flex items-center justify-between text-botanical-800 font-medium">
                       <span className="flex items-center gap-1.5">
                         <Check className="w-3.5 h-3.5 text-botanical-600" />
-                        Ready for {inviteeName} ({inviteeRole})
+                        Ready for {inviteeName} (Member)
                       </span>
                       {dedicatedCopied && (
                         <span className="text-[10px] bg-botanical-200/60 px-2 py-0.5 rounded text-botanical-800">
@@ -407,21 +416,25 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <input
                         type="text"
                         readOnly
                         value={customInviteUrl}
-                        className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] bg-white border border-botanical-200 rounded font-mono text-ink-800 select-all"
+                        className="flex-1 min-w-[150px] px-2.5 py-1.5 text-[11px] bg-white border border-botanical-200 rounded font-mono text-ink-800 select-all"
                       />
                       <button
                         type="button"
                         onClick={async () => {
-                          await navigator.clipboard.writeText(customInviteUrl);
-                          setDedicatedCopied(true);
-                          setTimeout(() => setDedicatedCopied(false), 2000);
+                          try {
+                            await navigator.clipboard.writeText(customInviteUrl);
+                            setDedicatedCopied(true);
+                            setTimeout(() => setDedicatedCopied(false), 2000);
+                          } catch (err: unknown) {
+                            setLinkError(err instanceof Error ? err.message : 'Could not copy the invitation link.');
+                          }
                         }}
-                        className="p-1.5 bg-botanical-600 hover:bg-botanical-700 text-white rounded cursor-pointer shrink-0"
+                        className="min-w-9 min-h-9 p-2 bg-botanical-600 hover:bg-botanical-700 text-white rounded cursor-pointer shrink-0"
                         title="Copy Link"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -465,7 +478,7 @@ export const HouseholdModal: React.FC<HouseholdModalProps> = ({
                           type="button"
                           onClick={() => handleRevoke(inv.id)}
                           disabled={revokingId === inv.id}
-                          className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                          className="min-h-9 px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
                         >
                           <Ban className="w-3 h-3" />
                           <span>{revokingId === inv.id ? 'Revoking...' : 'Revoke'}</span>

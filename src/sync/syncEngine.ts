@@ -26,7 +26,7 @@ export interface SyncEngineStatus {
 
 type SyncListener = (status: SyncEngineStatus) => void;
 
-class SyncEngine {
+export class SyncEngine {
   private isSimulatedOffline: boolean = false;
   private isSyncing: boolean = false;
   private lastSyncedAt: string | null = null;
@@ -35,11 +35,36 @@ class SyncEngine {
   private listeners: Set<SyncListener> = new Set();
   private clientId: string = `device_${Math.random().toString(36).substring(2, 9)}`;
   private currentUserId: string = '';
+  private broadcastChannel: BroadcastChannel | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => this.handleNetworkChange());
       window.addEventListener('offline', () => this.handleNetworkChange());
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          this.broadcastChannel = new BroadcastChannel('kepvra_outbox_sync');
+          this.broadcastChannel.addEventListener('message', (event) => {
+            const payload = event.data as { type?: string; clientId?: string } | null;
+            if (payload?.clientId && payload.clientId !== this.clientId) {
+              void this.notify();
+            }
+          });
+        } catch {
+          this.broadcastChannel = null;
+        }
+      }
+    }
+  }
+
+  private broadcastOutboxUpdate(): void {
+    try {
+      this.broadcastChannel?.postMessage({
+        type: 'outbox_updated',
+        clientId: this.clientId,
+      });
+    } catch {
+      // Ignore cross-tab notification failures in restricted contexts
     }
   }
 
@@ -67,6 +92,7 @@ class SyncEngine {
       isSimulatedOffline: this.isSimulatedOffline,
       isSyncing: this.isSyncing,
       pendingCount: 0, // dynamic
+      failedCount: 0, // dynamic
       lastSyncedAt: this.lastSyncedAt,
       lastError: this.lastError,
       conflictHistory: [...this.conflictHistory],
@@ -85,17 +111,43 @@ class SyncEngine {
     void this.notify();
   }
 
+  public clearLastError(): void {
+    this.lastError = null;
+    void this.notify();
+  }
+
+  public async clearOutbox(): Promise<void> {
+    await db.outbox_operations.clear();
+    this.lastError = null;
+    await this.notify();
+    this.broadcastOutboxUpdate();
+  }
+
   public subscribe(listener: SyncListener): () => void {
     this.listeners.add(listener);
-    this.notify();
+    void this.notify();
     return () => this.listeners.delete(listener);
   }
 
   private async notify(): Promise<void> {
-    const [pendingCount, failedCount] = await Promise.all([
+    const [pendingCount, failedOps] = await Promise.all([
       this.getPendingCount(),
-      this.getFailedCount(),
+      db.outbox_operations.where('status').equals('failed').toArray(),
     ]);
+    const failedCount = failedOps.length;
+
+    // Reconcile lastError with persisted Dexie outbox state:
+    // - Preserve genuine errors from failed outbox operations (including across refreshes)
+    // - Clear stale in-memory error once queue has recovered (e.g. via retry, another tab, or clear)
+    if (failedCount > 0) {
+      const latestFailedError = failedOps[failedOps.length - 1]?.last_error;
+      if (!this.lastError && latestFailedError) {
+        this.lastError = latestFailedError;
+      }
+    } else if (!this.isSyncing && pendingCount === 0 && this.lastError !== null) {
+      this.lastError = null;
+    }
+
     const status: SyncEngineStatus = {
       ...this.getStatus(),
       pendingCount,
@@ -221,13 +273,14 @@ class SyncEngine {
     }
 
     this.isSyncing = true;
-    this.notify();
+    this.lastError = null;
 
     let hadFailure = false;
 
     try {
       await resetInFlightOperations();
       await resetFailedOperations();
+      await this.notify();
       const operations = await getPendingOperations();
 
       for (const op of operations) {
@@ -270,7 +323,8 @@ class SyncEngine {
       }
     } finally {
       this.isSyncing = false;
-      this.notify();
+      await this.notify();
+      this.broadcastOutboxUpdate();
     }
   }
 
